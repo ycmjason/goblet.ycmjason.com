@@ -63,7 +63,7 @@ export const ReceiptSheet = ({ isDesktop }: { readonly isDesktop: boolean }) => 
         <div className="mt-[22px] flex flex-col items-center gap-2 border-t border-[rgba(31,25,20,0.16)] pt-5">
           <p className="m-0 text-[16px] text-ink-faded italic">
             {RECEIPT.proseLead}
-            <a className="paper-link" href={LINKS.diary}>
+            <a className="paper-link" href={LINKS.diary} target="_blank" rel="noopener noreferrer">
               {RECEIPT.proseLink}
             </a>
           </p>

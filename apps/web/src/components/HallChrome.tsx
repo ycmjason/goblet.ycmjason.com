@@ -30,7 +30,9 @@ export const Lockup = ({
 export const Whisper = ({ className }: { readonly className?: string }) => (
   <p className={`whisper m-0 ${className ?? ''}`}>
     {HALL.whisperLead}
-    <a href={LINKS.diary}>{HALL.whisperLink}</a>
+    <a href={LINKS.diary} target="_blank" rel="noopener noreferrer">
+      {HALL.whisperLink}
+    </a>
   </p>
 );
 
@@ -52,7 +54,7 @@ export const UtilityLinks = ({ className }: { readonly className?: string }) => 
             ·
           </span>
         ) : null}
-        <a href={link.href} className="whitespace-nowrap">
+        <a href={link.href} target="_blank" rel="noopener noreferrer" className="whitespace-nowrap">
           {link.label}
         </a>
       </Fragment>
