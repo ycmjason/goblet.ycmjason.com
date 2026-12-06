@@ -1,0 +1,37 @@
+{
+  "name": "goblet.ycmjason.com",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "prepare": "lefthook install",
+    "dev:web": "pnpm -F @goblet/web dev",
+    "dev:worker": "pnpm -F @goblet/worker-web dev",
+    "build": "pnpm -F @goblet/worker-web build",
+    "test": "pnpm -r --if-present test",
+    "check": "biome check . && pnpm check:docs && pnpm check:web-entry && pnpm check:effect && pnpm check:no-threshold-leak",
+    "check:docs": "node scripts/check-doc-links.ts",
+    "check:web-entry": "node scripts/check-web-entry.ts",
+    "check:effect": "pnpm -r --if-present check:effect",
+    "check:no-threshold-leak": "node scripts/check-no-threshold-leak.ts",
+    "check:fix": "biome check --write .",
+    "typecheck": "tsc -b",
+    "repojj:check": "repojj check",
+    "repojj:check:fix": "repojj check --fix",
+    "repojj:postfix": "biome check --write .",
+    "db:migrate:local": "pnpm -F @goblet/worker-web run db:migrate:local",
+    "db:migrate:remote": "pnpm -F @goblet/worker-web run db:migrate:remote"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@effect/tsgo": "catalog:",
+    "@types/node": "catalog:",
+    "lefthook": "catalog:",
+    "repojj": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

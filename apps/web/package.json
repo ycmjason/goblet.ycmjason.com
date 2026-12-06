@@ -1,0 +1,37 @@
+{
+  "name": "@goblet/web",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The Goblet of Fire SPA: interactive 3D reverse job application built with Vite, React 19, Tailwind v4, Motion, Zustand, and Three.js.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run --passWithNoTests",
+    "check:effect": "effect-tsgo diagnostics --project tsconfig.app.json --format text"
+  },
+  "dependencies": {
+    "@goblet/api": "workspace:*",
+    "effect": "catalog:",
+    "motion": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "temporal-polyfill": "catalog:",
+    "three": "catalog:",
+    "zustand": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@tailwindcss/vite": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@types/three": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "tailwindcss": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,166 @@
+import * as Schema from 'effect/Schema';
+import { describe, expect, it } from 'vitest';
+import {
+  ApplyRequestSchema,
+  canonicalizeEmailForQuota,
+  formatGbp,
+  isValidEmail,
+  MAX_SALARY_GBP,
+  parseSalaryInput,
+  sanitizeAsciiForSubject,
+  sanitizeRoleForApplicantEmail,
+} from './index';
+
+describe('canonicalizeEmailForQuota', () => {
+  it('lowercases, trims, and strips +tags across all domains', () => {
+    expect(canonicalizeEmailForQuota('  Sarah+test@Hogwarts.AC.UK ')).toBe('sarah@hogwarts.ac.uk');
+  });
+
+  it('strips dots and normalizes googlemail.com for Gmail addresses', () => {
+    expect(canonicalizeEmailForQuota('s.a.r.a.h+promo@gmail.com')).toBe('sarah@gmail.com');
+    expect(canonicalizeEmailForQuota('s.arah@googlemail.com')).toBe('sarah@gmail.com');
+  });
+
+  it('preserves dots for non-Gmail domains', () => {
+    expect(canonicalizeEmailForQuota('first.last+tag@company.co.uk')).toBe(
+      'first.last@company.co.uk',
+    );
+  });
+});
+
+describe('sanitizeRoleForApplicantEmail', () => {
+  it('accepts normal role titles and collapses whitespace', () => {
+    expect(sanitizeRoleForApplicantEmail('  Head of Defence   Against the Dark Arts ')).toBe(
+      'Head of Defence Against the Dark Arts',
+    );
+    expect(sanitizeRoleForApplicantEmail('Staff Engineer (L6) - Core/Infra & AI')).toBe(
+      'Staff Engineer (L6) - Core/Infra & AI',
+    );
+  });
+
+  it('rejects URLs, domains, emails, and non-ASCII confusables', () => {
+    expect(sanitizeRoleForApplicantEmail('Visit evil.com now')).toBeNull();
+    expect(sanitizeRoleForApplicantEmail('https://phish.example/login')).toBeNull();
+    expect(sanitizeRoleForApplicantEmail('Email scam@attacker.org')).toBeNull();
+    expect(sanitizeRoleForApplicantEmail('Senіor Engineer')).toBeNull(); // Cyrillic і
+  });
+
+  it('rejects spaced phone numbers exceeding four total digits', () => {
+    expect(sanitizeRoleForApplicantEmail('Call 07 12 34 56 78')).toBeNull();
+    expect(sanitizeRoleForApplicantEmail('Role 12345')).toBeNull();
+    expect(sanitizeRoleForApplicantEmail('Engineer 2026')).toBe('Engineer 2026');
+  });
+
+  it('rejects overly short or overly long titles', () => {
+    expect(sanitizeRoleForApplicantEmail('A')).toBeNull();
+    expect(sanitizeRoleForApplicantEmail('Senior '.repeat(12))).toBeNull();
+  });
+});
+
+describe('sanitizeAsciiForSubject', () => {
+  it('maps smart punctuation and strips non-ASCII / control characters', () => {
+    expect(sanitizeAsciiForSubject('Lead — £95k “Wizard”\r\nBcc: bad@x.com')).toBe(
+      'Lead - GBP 95k "Wizard" Bcc: bad@x.com',
+    );
+  });
+
+  it('caps subject fragments cleanly', () => {
+    expect(sanitizeAsciiForSubject('abcdefghij', 5)).toBe('abcde');
+  });
+});
+
+describe('parseSalaryInput', () => {
+  it('parses integer, comma-formatted, pound-prefixed, and k-shorthand inputs', () => {
+    expect(parseSalaryInput('95000')).toBe(95_000);
+    expect(parseSalaryInput('£95,000')).toBe(95_000);
+    expect(parseSalaryInput('95 000')).toBe(95_000);
+    expect(parseSalaryInput('95k')).toBe(95_000);
+    expect(parseSalaryInput('£95.5K')).toBe(95_500);
+  });
+
+  it('rejects zero, negatives, non-numeric text, decimals without k, and overflows', () => {
+    expect(parseSalaryInput('')).toBeNull();
+    expect(parseSalaryInput('0')).toBeNull();
+    expect(parseSalaryInput('-50000')).toBeNull();
+    expect(parseSalaryInput('competitive')).toBeNull();
+    expect(parseSalaryInput('95000.50')).toBeNull();
+    expect(parseSalaryInput(String(MAX_SALARY_GBP + 1))).toBeNull();
+  });
+});
+
+describe('formatGbp & isValidEmail', () => {
+  it('formats GBP integers with en-GB grouping', () => {
+    expect(formatGbp(95_000)).toBe('£95,000');
+  });
+
+  it('validates email addresses strictly', () => {
+    expect(isValidEmail('sarah@hogwarts.ac.uk')).toBe(true);
+    expect(isValidEmail('bad\r\n@hogwarts.ac.uk')).toBe(false);
+    expect(isValidEmail('missing-tld@localhost')).toBe(false);
+    expect(isValidEmail('a..b@bad..com')).toBe(false);
+  });
+});
+
+describe('ApplyRequestSchema', () => {
+  const decode = Schema.decodeUnknownSync(ApplyRequestSchema);
+
+  it('accepts a valid application payload', () => {
+    const parsed = decode({
+      submissionId: '550e8400-e29b-41d4-a716-446655440000',
+      email: 'sarah@hogwarts.ac.uk',
+      company: 'Hogwarts School',
+      role: 'Head of Defence Against the Dark Arts',
+      salaryGbp: 95_000,
+      arrangement: 'remote',
+      pitch: 'Quietly rebuild the owl-post booking system in TypeScript.',
+      isRealJob: false,
+      turnstileToken: 'test-token-123',
+    });
+    expect(parsed.salaryGbp).toBe(95_000);
+    expect(parsed.techStack).toBeUndefined();
+  });
+
+  it('rejects control characters, non-integer salaries, and oversized pitches', () => {
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'sarah@hogwarts.ac.uk',
+        company: 'Hogwarts\nBcc: bad@example.com',
+        role: 'Wizard',
+        salaryGbp: 95_000,
+        arrangement: 'remote',
+        pitch: 'Great role.',
+        isRealJob: true,
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'sarah@hogwarts.ac.uk',
+        company: 'Hogwarts',
+        role: 'Wizard',
+        salaryGbp: 95_000.5,
+        arrangement: 'remote',
+        pitch: 'Great role.',
+        isRealJob: true,
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'sarah@hogwarts.ac.uk',
+        company: 'Hogwarts',
+        role: 'Wizard',
+        salaryGbp: 95_000,
+        arrangement: 'remote',
+        pitch: 'x'.repeat(401),
+        isRealJob: true,
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+  });
+});
