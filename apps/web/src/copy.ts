@@ -1,0 +1,231 @@
+/**
+ * Verbatim public microcopy (British English, zero emoji). Always "application", never any other
+ * noun for the paper form. Never add a salary threshold figure here.
+ */
+
+export const LINKS = {
+  diary: 'https://diary.ycmjason.com/',
+  homepage: 'https://ycmjason.com/',
+  github: 'https://github.com/ycmjason/goblet.ycmjason.com',
+} as const;
+
+export const HALL = {
+  title: 'The Goblet of Fire',
+  subtitle: 'Apply to hire Jason Yu',
+  whisperLead: 'Unsure if you’re a match? ',
+  whisperLink: 'Ask the diary about Jason first.',
+  writeApplication: 'Write an application',
+  putDownApplication: 'Put down application',
+  utilityDiary: 'Ask the diary',
+  utilityHomepage: 'Homepage',
+  utilityGithub: 'GitHub',
+} as const;
+
+export const FORM = {
+  heading: 'Application',
+  email: {
+    label: 'Your email',
+    placeholder: 'you@company.com',
+    help: 'Your outcome is sent here.',
+  },
+  company: { label: 'Company', placeholder: 'Acme Ltd' },
+  role: {
+    label: 'Role',
+    placeholder: 'Staff engineer, ramen taster, dark lord',
+    help: 'Any role is welcome — real or fictional.',
+  },
+  salary: {
+    label: 'Annual salary (£)',
+    placeholder: '95000',
+    help: 'Exact yearly figure in GBP, whole pounds only.',
+    prefix: '£',
+    suffix: '/ year',
+  },
+  arrangement: { legend: 'Arrangement' },
+  techStack: {
+    label: 'Tech stack',
+    optional: 'Optional',
+    ariaLabel: 'Tech stack (optional)',
+    placeholder: 'TypeScript, React — leave blank if non-tech',
+  },
+  pitch: {
+    label: 'Why should Jason pick this job?',
+    placeholder: 'Make your case in a few lines.',
+  },
+  realJob: {
+    label: 'This is a real job',
+    disclosure:
+      'You can still submit with this unticked. Jason will still see your application, though it will be automatically rejected.',
+  },
+  fold: 'Fold application',
+  footHint: 'Throw it into the flame to submit',
+  humanCheckFirst: 'Complete the human check before folding your application.',
+} as const;
+
+export const ERRORS = {
+  emailEmpty: 'Enter your email address.',
+  emailMalformed: 'Enter an email address like name@company.com.',
+  emailTooLong: 'Use an email address of 254 characters or fewer.',
+  companyEmpty: 'Enter a company or organisation name.',
+  companyTooLong: 'Keep the company name to 120 characters or fewer.',
+  roleEmpty: 'Enter the role you are offering.',
+  roleTooLong: 'Keep the role name to 120 characters or fewer.',
+  salaryEmpty: 'Enter an annual salary in pounds.',
+  salaryNotNumber:
+    'Enter a single whole number in pounds, such as 95000. Text and ranges are not accepted.',
+  salaryDecimals: 'Enter whole pounds only, without pence.',
+  salaryNegative: 'Enter 0 or a positive amount.',
+  salaryTooLarge: (formattedMax: string) => `Enter an amount of ${formattedMax} or less.`,
+  arrangementEmpty: 'Choose a working arrangement.',
+  techStackTooLong: 'Keep the tech stack to 200 characters or fewer.',
+  pitchEmpty: 'Write a short note on why Jason should pick this job.',
+  pitchTooLong: (over: number) =>
+    over === 1 ? 'Shorten by 1 character.' : `Shorten by ${over} characters.`,
+  summary: (count: number) =>
+    count === 1
+      ? '1 field needs attention before folding.'
+      : `${count} fields need attention before folding.`,
+} as const;
+
+/** Screen-reader milestones for the pitch counter (never announced per keystroke). */
+export const pitchMilestone = (count: number, max: number): string | undefined => {
+  if (count > max) {
+    const over = count - max;
+    return over === 1
+      ? '1 character over the 400-character limit.'
+      : `${over} characters over the 400-character limit.`;
+  }
+  if (count === max) {
+    return 'Character limit reached.';
+  }
+  if (count >= 390) {
+    return '10 characters remaining.';
+  }
+  if (count >= 360) {
+    return '40 characters remaining.';
+  }
+  return undefined;
+};
+
+export const THROW = {
+  parcelLabel: 'Folded application',
+  hintFine: 'Drag and flick your application into the Goblet',
+  hintCoarse: 'Flick your application into the Goblet',
+  hintStatic: 'Cast your application into the Goblet to submit',
+  unfold: 'Unfold to edit',
+  cast: 'Cast into the flame',
+  castAria: 'Cast into the flame — submit application directly',
+  foldedAnnouncement:
+    'Application folded. Flick it into the Goblet, or activate “Cast into the flame” to submit.',
+  mercy: 'Tricky angle — use “Cast into the flame” below to drop it straight in.',
+  missAnnouncement: (line: string) => `${line} Application returned and ready to throw again.`,
+} as const;
+
+/** The six dry miss lines, in the order of the copy spec (short, over, wide, rim, general x2). */
+export const MISS_LINES = [
+  'Short of the flame. Put a bit more conviction behind it.',
+  'Right over the top. Less enthusiasm, a little more aim.',
+  'Wide of the rim. Even cold outreach lands closer.',
+  'Off the stone lip. The Goblet remains unimpressed.',
+  'Missed. Jason is harder to reach than that.',
+  'Not quite. Ambition is no substitute for aim.',
+] as const;
+
+export const BURNING = {
+  status: 'The flame has your application',
+  statusSlow: 'Still sending — hold a moment',
+  srEntry: 'Submitting your application. Please wait.',
+  srSlow: 'Still sending your application. Please keep this page open.',
+} as const;
+
+export const HUMAN_CHECK = {
+  stamp: 'Human check',
+  heading: 'Confirm you are human to cast this application.',
+  body: 'Complete the quick check below so the Goblet can record your application. Your draft is safe.',
+  loading: 'Checking you are human…',
+  expired: 'Verification expired. Confirm you are human to continue.',
+  failed: 'The human check could not load. Check your connection or ad blocker, then try again.',
+  retry: 'Retry check',
+  returnToAim: 'Return to aim',
+} as const;
+
+export const RECEIPT = {
+  stamp: 'Application received',
+  heading: 'Thank you for your interest in Jason Yu.',
+  bodyLead: 'Your application has been received by the Goblet and logged for review. Check ',
+  bodyTail: ' shortly for an update on the status of your candidacy.',
+  spam: 'If nothing arrives within a few minutes, check your spam or junk folder.',
+  proseLead: 'While you wait, ',
+  proseLink: 'ask the diary about Jason',
+  again: 'Write another application',
+  announcement: (email: string) => `Application received. Check ${email} shortly for an update.`,
+} as const;
+
+export type SubmitErrorKind =
+  | 'rate-ip'
+  | 'rate-email'
+  | 'capacity'
+  | 'turnstile'
+  | 'invalid'
+  | 'server'
+  | 'timeout'
+  | 'offline';
+
+export type SubmitErrorCopy = {
+  readonly line: string;
+  readonly reason: string;
+  /** Whether `Throw again` is offered (otherwise only `Unfold to edit`). */
+  readonly canThrowAgain: boolean;
+};
+
+export const SUBMIT_ERRORS: Readonly<Record<SubmitErrorKind, SubmitErrorCopy>> = {
+  'rate-ip': {
+    line: 'The Goblet is cooling.',
+    reason:
+      'Too many applications from this connection in the last minute. Your application is intact — wait a minute, then throw again.',
+    canThrowAgain: true,
+  },
+  'rate-email': {
+    line: 'Enough paper for one address.',
+    reason:
+      'This email address has reached the limit of 3 applications this hour. Your application is intact — wait an hour, or use a different address.',
+    canThrowAgain: false,
+  },
+  capacity: {
+    line: 'The Goblet is burning rather hot today.',
+    reason:
+      'Today’s application limit has been reached. Your application is intact — try throwing again tomorrow.',
+    canThrowAgain: false,
+  },
+  turnstile: {
+    line: 'The flame rejected the seal.',
+    reason:
+      'The human check expired or did not pass. Your application is intact — confirm the check and throw again.',
+    canThrowAgain: true,
+  },
+  invalid: {
+    line: 'The Goblet could not read this application.',
+    reason: 'Check the highlighted fields below, then fold and throw again. Nothing was lost.',
+    canThrowAgain: false,
+  },
+  server: {
+    line: 'The flame guttered out.',
+    reason:
+      'Something went wrong on our side while recording your application. Your application is intact — try throwing again in a moment.',
+    canThrowAgain: true,
+  },
+  timeout: {
+    line: 'The flame gave no reply.',
+    reason:
+      'The connection dropped before receipt was confirmed. Check your inbox in a minute before throwing again — your application is still here.',
+    canThrowAgain: true,
+  },
+  offline: {
+    line: 'The flame could not be reached.',
+    reason:
+      'Your connection appears to be offline. Your application is intact — reconnect and throw again.',
+    canThrowAgain: true,
+  },
+};
+
+export const THROW_AGAIN = 'Throw again';

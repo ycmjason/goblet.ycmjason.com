@@ -1,0 +1,100 @@
+/**
+ * Typed Effect client for the same-origin `POST /api/apply`, decoding `{ code, message, ... }`
+ * wire errors from `@goblet/api` into the page's calm failure kinds.
+ */
+import { type ApplyField, type ApplyRequest, GobletApi } from '@goblet/api';
+import * as Context from 'effect/Context';
+import * as Effect from 'effect/Effect';
+import * as FetchHttpClient from 'effect/http/FetchHttpClient';
+import * as HttpApiClient from 'effect/http-api/HttpApiClient';
+import * as Layer from 'effect/Layer';
+import type { SubmitErrorKind } from '../copy';
+import type { FieldName } from './validation';
+
+/** Give up on a silent server after this long (the receipt may still arrive by email). */
+export const REQUEST_TIMEOUT = '20 seconds';
+
+export type SubmitFailure =
+  | { readonly kind: 'turnstile'; readonly retryable: boolean }
+  | {
+      readonly kind: 'invalid';
+      readonly field: FieldName | undefined;
+      readonly message: string;
+    }
+  | { readonly kind: Exclude<SubmitErrorKind, 'turnstile' | 'invalid'> };
+
+const FIELD_FOR: Partial<Record<ApplyField, FieldName>> = {
+  email: 'email',
+  company: 'company',
+  role: 'role',
+  salaryGbp: 'salary',
+  arrangement: 'arrangement',
+  techStack: 'techStack',
+  pitch: 'pitch',
+};
+
+const isOffline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+type WireFailure = { readonly _tag: string } & Record<string, unknown>;
+
+export const toSubmitFailure = (error: WireFailure): SubmitFailure => {
+  switch (error._tag) {
+    case 'TurnstileError':
+      return { kind: 'turnstile', retryable: error.retryable === true };
+    case 'RateLimitedError':
+      return { kind: error.scope === 'email' ? 'rate-email' : 'rate-ip' };
+    case 'ServiceUnavailableError':
+      return { kind: error.reason === 'capacity' ? 'capacity' : 'server' };
+    case 'InvalidRequestError': {
+      const field = typeof error.field === 'string' ? error.field : undefined;
+      if (field === 'turnstileToken') {
+        return { kind: 'turnstile', retryable: true };
+      }
+      return {
+        kind: 'invalid',
+        field: field === undefined ? undefined : FIELD_FOR[field as ApplyField],
+        message: typeof error.message === 'string' ? error.message : '',
+      };
+    }
+    case 'RequestTimeout':
+      return { kind: 'timeout' };
+    case 'HttpClientError':
+      return {
+        kind:
+          isOffline() || (error.reason as { _tag?: string } | undefined)?._tag === 'TransportError'
+            ? 'offline'
+            : 'server',
+      };
+    default:
+      return { kind: 'server' };
+  }
+};
+
+export class GobletClient extends Context.Service<
+  GobletClient,
+  {
+    readonly submit: (
+      payload: ApplyRequest,
+    ) => Effect.Effect<{ readonly email: string }, SubmitFailure>;
+  }
+>()('@goblet/web/lib/GobletClient') {
+  static readonly layer = Layer.effect(
+    GobletClient,
+    Effect.gen(function* () {
+      const baseUrl = globalThis.location?.origin ?? 'http://localhost';
+      const api = yield* HttpApiClient.make(GobletApi, { baseUrl });
+      return GobletClient.of({
+        submit: Effect.fn('GobletClient.submit')(function* (payload) {
+          const response = yield* api.applications.submit({ payload }).pipe(
+            Effect.timeoutOrElse({
+              duration: REQUEST_TIMEOUT,
+              orElse: () => Effect.fail({ _tag: 'RequestTimeout' } as const),
+            }),
+            Effect.mapError(error => toSubmitFailure(error as WireFailure)),
+          );
+          return { email: response.email };
+        }),
+      });
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+}
