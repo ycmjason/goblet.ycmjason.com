@@ -23,8 +23,8 @@ import {
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
-export const EMAIL_HOURLY_LIMIT = 2;
-export const EMAIL_DAILY_LIMIT = 3;
+export const EMAIL_HOURLY_LIMIT = 10;
+export const EMAIL_DAILY_LIMIT = 30;
 export const IP_HOURLY_LIMIT = 10;
 
 export class DbError extends Data.TaggedError('DbError')<{

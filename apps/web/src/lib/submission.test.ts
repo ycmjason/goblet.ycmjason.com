@@ -60,4 +60,17 @@ describe('startSubmission', () => {
     expect(gobletStore.getState().draft.submissionId).not.toBe(id);
     expect(gobletStore.getState().draft.email).toBe('head@hogwarts.example');
   });
+
+  it('never submits or touches the draft while in practice throw mode', async () => {
+    const id = gobletStore.getState().draft.submissionId;
+    gobletStore.getState().startPractice();
+    startSubmission();
+    await settle();
+    expect(submitApplication).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(gobletStore.getState().stage).toBe('throw');
+    expect(gobletStore.getState().practice).toBe(true);
+    expect(gobletStore.getState().draft.submissionId).toBe(id);
+    expect(gobletStore.getState().draft.email).toBe('head@hogwarts.example');
+  });
 });

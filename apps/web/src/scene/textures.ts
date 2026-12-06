@@ -296,3 +296,240 @@ export const createStoneTexture = (): CanvasTexture | undefined => {
   texture.repeat.set(4, 2);
   return texture;
 };
+
+export type StoneSurfaceTextures = { readonly map: CanvasTexture; readonly bump: CanvasTexture };
+
+/** Seamless dark Gothic flagstone paving slabs + bump map for the 3D Great Hall floor. */
+export const createFlagstoneTextures = (): StoneSurfaceTextures | undefined => {
+  const size = 512;
+  const colour = makeCanvas(size, size);
+  const bump = makeCanvas(size, size);
+  if (colour === undefined || bump === undefined) {
+    return undefined;
+  }
+  const c = colour.context;
+  const b = bump.context;
+  const random = seeded(211);
+
+  // Dark mortar bed.
+  c.fillStyle = '#090b12';
+  c.fillRect(0, 0, size, size);
+  b.fillStyle = '#181818';
+  b.fillRect(0, 0, size, size);
+
+  const rows = 4;
+  const cols = 4;
+  const rowH = size / rows;
+  const colW = size / cols;
+  const gap = 5;
+
+  for (let row = 0; row < rows; row += 1) {
+    const stagger = (row % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col += 1) {
+      const x = col * colW + stagger + gap * 0.5;
+      const y = row * rowH + gap * 0.5;
+      const w = colW - gap;
+      const h = rowH - gap;
+      const shade = 48 + Math.floor(random() * 24);
+      const blue = shade + 16 + Math.floor(random() * 10);
+      c.fillStyle = `rgb(${shade},${shade + 6},${blue})`;
+      c.fillRect(x, y, w, h);
+
+      // Subtle bevel catch along top/left slab lips so grazing flame light reads distance.
+      c.strokeStyle = 'rgba(175,198,242,0.14)';
+      c.lineWidth = 1.5;
+      c.strokeRect(x + 1, y + 1, w - 2, h - 2);
+
+      // Soft darker border right next to the mortar.
+      c.strokeStyle = 'rgba(5,7,12,0.45)';
+      c.lineWidth = 2;
+      c.strokeRect(x, y, w, h);
+
+      const bVal = 152 + Math.floor(random() * 44);
+      b.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      b.fillRect(x + 2, y + 2, w - 4, h - 4);
+      b.strokeStyle = 'rgb(90,90,90)';
+      b.lineWidth = 3;
+      b.strokeRect(x + 1, y + 1, w - 2, h - 2);
+    }
+  }
+
+  // Worn mineral speckles & hairline cracks.
+  for (let i = 0; i < 4200; i += 1) {
+    const px = random() * size;
+    const py = random() * size;
+    const dark = random() < 0.58;
+    c.fillStyle = dark
+      ? `rgba(6,8,14,${0.12 + random() * 0.25})`
+      : `rgba(170,192,232,${0.03 + random() * 0.08})`;
+    c.fillRect(px, py, 1 + random() * 3, 1 + random() * 2);
+    b.fillStyle = dark ? 'rgba(60,60,60,0.22)' : 'rgba(220,220,220,0.14)';
+    b.fillRect(px, py, 1 + random() * 2, 1 + random() * 2);
+  }
+
+  const map = finish(colour.canvas, true);
+  map.repeat.set(17, 17);
+  const bumpTexture = finish(bump.canvas, false);
+  bumpTexture.repeat.set(17, 17);
+  return { map, bump: bumpTexture };
+};
+
+/** Seamless dark ashlar stone courses + bump map for the Gothic chamber walls and piers. */
+export const createAshlarTextures = (): StoneSurfaceTextures | undefined => {
+  const size = 512;
+  const colour = makeCanvas(size, size);
+  const bump = makeCanvas(size, size);
+  if (colour === undefined || bump === undefined) {
+    return undefined;
+  }
+  const c = colour.context;
+  const b = bump.context;
+  const random = seeded(313);
+
+  c.fillStyle = '#090b11';
+  c.fillRect(0, 0, size, size);
+  b.fillStyle = '#1e1e1e';
+  b.fillRect(0, 0, size, size);
+
+  const rows = 8;
+  const cols = 4;
+  const rowH = size / rows;
+  const colW = size / cols;
+  const gap = 3.5;
+
+  for (let row = 0; row < rows; row += 1) {
+    const stagger = (row % 2) * (colW * 0.5);
+    for (let col = -1; col <= cols; col += 1) {
+      const x = col * colW + stagger + gap * 0.5;
+      const y = row * rowH + gap * 0.5;
+      const w = colW - gap;
+      const h = rowH - gap;
+      const tone = 56 + Math.floor(random() * 26);
+      c.fillStyle = `rgb(${tone},${tone + 7},${tone + 20})`;
+      c.fillRect(x, y, w, h);
+
+      c.strokeStyle = 'rgba(170,192,236,0.12)';
+      c.lineWidth = 1;
+      c.strokeRect(x + 1, y + 1, w - 2, h - 2);
+
+      const bVal = 158 + Math.floor(random() * 42);
+      b.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      b.fillRect(x + 1, y + 1, w - 2, h - 2);
+    }
+  }
+
+  for (let i = 0; i < 3200; i += 1) {
+    const px = random() * size;
+    const py = random() * size;
+    const dark = random() < 0.6;
+    c.fillStyle = dark
+      ? `rgba(5,7,12,${0.14 + random() * 0.28})`
+      : `rgba(175,196,238,${0.03 + random() * 0.08})`;
+    c.fillRect(px, py, 1 + random() * 2.5, 1 + random() * 2);
+  }
+
+  const map = finish(colour.canvas, true);
+  map.repeat.set(0.22, 0.22);
+  const bumpTexture = finish(bump.canvas, false);
+  bumpTexture.repeat.set(0.22, 0.22);
+  return { map, bump: bumpTexture };
+};
+
+/**
+ * Tactile cream cotton-rag texture for the 3D quarter-folded paper mesh. Immediately paints fibre
+ * shading and crisp fold creases, then composites `paper.webp` once loaded.
+ */
+export const createFoldedPaperTexture = (paperUrl: string): CanvasTexture | undefined => {
+  const width = 256;
+  const height = 304;
+  const result = makeCanvas(width, height);
+  if (result === undefined) {
+    return undefined;
+  }
+  const { canvas, context: c } = result;
+
+  const paint = (grain?: HTMLImageElement) => {
+    const grad = c.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, '#f7f1e3');
+    grad.addColorStop(0.55, '#ede3ce');
+    grad.addColorStop(1, '#dfd2b8');
+    c.fillStyle = grad;
+    c.fillRect(0, 0, width, height);
+
+    if (grain !== undefined) {
+      c.save();
+      c.globalCompositeOperation = 'multiply';
+      c.globalAlpha = 0.42;
+      c.drawImage(grain, 0, 0, width, height);
+      c.restore();
+    } else {
+      const random = seeded(91);
+      for (let i = 0; i < 1600; i += 1) {
+        c.fillStyle = random() < 0.5 ? 'rgba(90,72,50,0.045)' : 'rgba(255,252,245,0.06)';
+        c.fillRect(random() * width, random() * height, 1 + random() * 2, 1 + random() * 2);
+      }
+    }
+
+    // Subtle reversed ink-rule bleed-through from the folded interior.
+    c.strokeStyle = 'rgba(31,25,20,0.065)';
+    c.lineWidth = 1.2;
+    for (const y of [74, 118, 198, 226, 254]) {
+      c.beginPath();
+      c.moveTo(28, y);
+      c.lineTo(width - 34, y);
+      c.stroke();
+    }
+
+    // Quarter-fold spine shading along the left and top edges.
+    const leftSpine = c.createLinearGradient(0, 0, 20, 0);
+    leftSpine.addColorStop(0, 'rgba(65,48,30,0.18)');
+    leftSpine.addColorStop(0.28, 'rgba(255,252,245,0.28)');
+    leftSpine.addColorStop(1, 'rgba(255,252,245,0)');
+    c.fillStyle = leftSpine;
+    c.fillRect(0, 0, 20, height);
+
+    const topSpine = c.createLinearGradient(0, 0, 0, 18);
+    topSpine.addColorStop(0, 'rgba(65,48,30,0.15)');
+    topSpine.addColorStop(0.32, 'rgba(255,252,245,0.25)');
+    topSpine.addColorStop(1, 'rgba(255,252,245,0)');
+    c.fillStyle = topSpine;
+    c.fillRect(0, 0, width, 18);
+
+    // Crisp horizontal and vertical quarter-fold memory crease ridges across the face.
+    const hCrease = c.createLinearGradient(0, height * 0.5 - 10, 0, height * 0.5 + 10);
+    hCrease.addColorStop(0, 'rgba(31,25,20,0)');
+    hCrease.addColorStop(0.45, 'rgba(31,25,20,0.22)');
+    hCrease.addColorStop(0.55, 'rgba(255,255,255,0.52)');
+    hCrease.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = hCrease;
+    c.fillRect(0, height * 0.5 - 10, width, 20);
+
+    const vCrease = c.createLinearGradient(width * 0.5 - 9, 0, width * 0.5 + 9, 0);
+    vCrease.addColorStop(0, 'rgba(31,25,20,0)');
+    vCrease.addColorStop(0.45, 'rgba(31,25,20,0.19)');
+    vCrease.addColorStop(0.55, 'rgba(255,255,255,0.46)');
+    vCrease.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = vCrease;
+    c.fillRect(width * 0.5 - 9, 0, 18, height);
+
+    // Crisp outer edge shade.
+    c.strokeStyle = 'rgba(72,56,38,0.22)';
+    c.lineWidth = 2;
+    c.strokeRect(1, 1, width - 2, height - 2);
+  };
+
+  paint();
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 4;
+
+  const img = new Image();
+  img.decoding = 'async';
+  img.onload = () => {
+    paint(img);
+    texture.needsUpdate = true;
+  };
+  img.src = paperUrl;
+
+  return texture;
+};

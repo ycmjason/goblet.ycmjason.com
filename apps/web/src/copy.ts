@@ -14,7 +14,8 @@ export const HALL = {
   subtitle: 'Apply to hire Jason Yu',
   whisperLead: 'Unsure if you’re a match? ',
   whisperLink: 'Ask the diary about Jason first.',
-  writeApplication: 'Write an application',
+  openApplication: 'Open application',
+  justThrow: 'I just want to throw',
   putDownApplication: 'Put down application',
   utilityDiary: 'Ask the diary',
   utilityHomepage: 'Homepage',
@@ -109,15 +110,12 @@ export const pitchMilestone = (count: number, max: number): string | undefined =
 
 export const THROW = {
   parcelLabel: 'Folded application',
-  hintFine: 'Drag and flick your application into the Goblet',
-  hintCoarse: 'Flick your application into the Goblet',
   hintStatic: 'Cast your application into the Goblet to submit',
   unfold: 'Unfold to edit',
   cast: 'Cast into the flame',
   castAria: 'Cast into the flame — submit application directly',
   foldedAnnouncement:
     'Application folded. Flick it into the Goblet, or activate “Cast into the flame” to submit.',
-  mercy: 'Tricky angle — use “Cast into the flame” below to drop it straight in.',
   missAnnouncement: (line: string) => `${line} Application returned and ready to throw again.`,
 } as const;
 
@@ -130,6 +128,27 @@ export const MISS_LINES = [
   'Missed. Jason is harder to reach than that.',
   'Not quite. Ambition is no substitute for aim.',
 ] as const;
+
+export const PRACTICE = {
+  parcelLabel: 'Practice folded paper',
+  back: 'Back',
+  writeApplication: 'Write an application',
+  entryAnnouncement:
+    'Practice throw mode. Flick the folded paper into the Goblet. Nothing will be sent.',
+  hitLines: [
+    'Clean drop. Nothing sent.',
+    'Straight in. The Goblet burns blank paper just as happily.',
+    'Dead centre. Still no job attached.',
+    'The flame approves of the aim, if not the lack of a salary.',
+  ] as const,
+  counter: (hits: number, streak: number) =>
+    streak >= 2 ? `${hits} landed · ${streak} in a row` : `${hits} landed`,
+  hitAnnouncement: (line: string, hits: number, streak: number) =>
+    streak >= 2
+      ? `${line} ${hits} landed, ${streak} in a row. Fresh paper ready.`
+      : `${line} ${hits} landed. Fresh paper ready.`,
+  missAnnouncement: (line: string) => `${line} Paper returned and ready to throw again.`,
+} as const;
 
 export const BURNING = {
   status: 'The flame has your application',
@@ -188,7 +207,7 @@ export const SUBMIT_ERRORS: Readonly<Record<SubmitErrorKind, SubmitErrorCopy>> =
   'rate-email': {
     line: 'Enough paper for one address.',
     reason:
-      'This email address has reached its limit of two applications per hour, or three per day. Your application is intact — try again later, or use a different address.',
+      'This email address has reached its limit of ten applications per hour, or thirty per day. Your application is intact — try again later, or use a different address.',
     canThrowAgain: false,
   },
   capacity: {

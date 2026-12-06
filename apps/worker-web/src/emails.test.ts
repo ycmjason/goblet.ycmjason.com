@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   APPLICANT_SUBJECTS,
   buildOwnerSubject,
+  OWL_PREFIX,
   type RenderedEmail,
   renderApplicantSubmissionEmail,
   renderDecisionEmail,
@@ -11,7 +12,7 @@ import {
 } from './emails';
 import { isAsciiSubject } from './format';
 import { type ApplicationRecord, DECISION_TOKEN_TTL_MS } from './model';
-import { T0, TEST_MIN_SALARY, TEST_PHONE } from './test-harness';
+import { T0, TEST_BOOKING_URL, TEST_MIN_SALARY, TEST_PHONE } from './test-harness';
 
 const COMPANY = 'Gringotts Wizarding Bank';
 const TECH = 'Elixir and Phoenix';
@@ -49,6 +50,7 @@ const decisionCtx = {
   senderAlias: 'no-reply@ycmjason.com',
   contactEmail: 'me@ycmjason.com',
   contactPhone: TEST_PHONE,
+  bookingUrl: TEST_BOOKING_URL,
 };
 const links = {
   acceptUrl: 'https://goblet.ycmjason.com/decide/TOKEN_abc/accept',
@@ -110,15 +112,19 @@ describe('all 11 email variants', () => {
     }
   });
 
-  it.each(Object.keys(all))('#%s has a 7-bit ASCII subject and both html + text', key => {
-    const email = all[key]!;
-    expect(isAsciiSubject(email.subject)).toBe(true);
-    expect(email.html.startsWith('<!doctype html>')).toBe(true);
-    expect(email.html).toContain('color-scheme');
-    expect(email.html).toContain('width="600"');
-    expect(email.html).not.toMatch(/<img|@import|<link|https?:\/\/fonts\./i);
-    expect(email.text.length).toBeGreaterThan(100);
-  });
+  it.each(Object.keys(all))(
+    '#%s starts with the owl prefix followed by 7-bit ASCII and has both html + text',
+    key => {
+      const email = all[key]!;
+      expect(email.subject.startsWith(OWL_PREFIX)).toBe(true);
+      expect(isAsciiSubject(email.subject.slice(OWL_PREFIX.length))).toBe(true);
+      expect(email.html.startsWith('<!doctype html>')).toBe(true);
+      expect(email.html).toContain('color-scheme');
+      expect(email.html).toContain('width="600"');
+      expect(email.html).not.toMatch(/<img|@import|<link|https?:\/\/fonts\./i);
+      expect(email.text.length).toBeGreaterThan(100);
+    },
+  );
 
   it.each(Object.keys(all))('#%s never says "slip", leaks the threshold, or uses emoji', key => {
     const content = body(all[key]!);
@@ -128,12 +134,13 @@ describe('all 11 email variants', () => {
     expect(content).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 
-  it('uses fixed applicant subjects', () => {
+  it('uses fixed applicant subjects prefixed with an owl', () => {
     expect(all['1']!.subject).toBe(APPLICANT_SUBJECTS.underReview);
+    expect(all['1']!.subject).toBe('🦉 Your application to Jason Yu - under review');
     for (const key of ['2', '3a', '3b', '3c', '6a', '6b']) {
-      expect(all[key]!.subject).toBe('Update on your application to Jason Yu');
+      expect(all[key]!.subject).toBe('🦉 Update on your application to Jason Yu');
     }
-    expect(all['5']!.subject).toBe('Your application to Jason Yu - selected');
+    expect(all['5']!.subject).toBe('🦉 Your application to Jason Yu - selected');
   });
 
   it.each(applicantVariants)('#%s never echoes company, tech stack, pitch, or salary', key => {
@@ -146,17 +153,21 @@ describe('all 11 email variants', () => {
     expect(content).not.toContain('£');
   });
 
-  it('puts contact email + phone and Reply-To ONLY in #5', () => {
+  it('puts contact email, phone, booking link, and Reply-To ONLY in #5', () => {
     for (const [key, email] of Object.entries(all)) {
       const content = body(email);
       if (key === '5') {
         expect(content).toContain(TEST_PHONE);
         expect(content).toContain('mailto:me@ycmjason.com');
+        expect(content).toContain(TEST_BOOKING_URL);
         expect(email.replyTo).toBe('me@ycmjason.com');
       } else {
         expect(content).not.toContain(TEST_PHONE);
         expect(content).not.toContain('7700');
         expect(content).not.toContain('me@ycmjason.com');
+        expect(content).not.toContain(TEST_BOOKING_URL);
+        expect(content).not.toContain('calendar.example');
+        expect(content).not.toContain('booking link');
         expect(email.replyTo).toBeUndefined();
       }
     }
@@ -233,26 +244,26 @@ You received it because this email address was entered at https://goblet.ycmjaso
 });
 
 describe('owner emails (#4a–c)', () => {
-  it('include an ASCII role/company and [#shortId] in the subject', () => {
+  it('include an owl prefix, ASCII role/company, and [#shortId] in the subject', () => {
     expect(all['4a']!.subject).toBe(
-      '[Goblet - Application] Staff Engineer at Gringotts Wizarding Bank [#3f6c1b]',
+      '🦉 [Goblet - Application] Staff Engineer at Gringotts Wizarding Bank [#3f6c1b]',
     );
-    expect(all['4b']!.subject).toMatch(/^\[Goblet - Rejected\] .* \[#3f6c1b\]$/);
-    expect(all['4c']!.subject).toMatch(/^\[Goblet - Fictional\] .* \[#3f6c1b\]$/);
+    expect(all['4b']!.subject).toMatch(/^🦉 \[Goblet - Rejected\] .* \[#3f6c1b\]$/);
+    expect(all['4c']!.subject).toMatch(/^🦉 \[Goblet - Fictional\] .* \[#3f6c1b\]$/);
   });
 
   it('sanitises non-ASCII and handles empty fallbacks', () => {
     expect(buildOwnerSubject('Application', 'Développeur — Lead “X”', 'Café £ Ltd', 'abc123')).toBe(
-      '[Goblet - Application] Dveloppeur - Lead "X" at Caf GBP Ltd [#abc123]',
+      '🦉 [Goblet - Application] Dveloppeur - Lead "X" at Caf GBP Ltd [#abc123]',
     );
     expect(buildOwnerSubject('Application', '日本語', 'Acme', 'abc123')).toBe(
-      '[Goblet - Application] Submission from Acme [#abc123]',
+      '🦉 [Goblet - Application] Submission from Acme [#abc123]',
     );
     expect(buildOwnerSubject('Rejected', 'Lead', '日本', 'abc123')).toBe(
-      '[Goblet - Rejected] Lead [#abc123]',
+      '🦉 [Goblet - Rejected] Lead [#abc123]',
     );
     expect(buildOwnerSubject('Fictional', '', '', 'abc123')).toBe(
-      '[Goblet - Fictional] New submission [#abc123]',
+      '🦉 [Goblet - Fictional] New submission [#abc123]',
     );
   });
 
@@ -317,11 +328,35 @@ describe('owner emails (#4a–c)', () => {
 });
 
 describe('decision emails (#5, #6a, #6b)', () => {
-  it('#5 uses the double-gold SELECTED stamp and decided date', () => {
+  it('#5 uses the double-gold SELECTED stamp, decided date, and optional booking link', () => {
     expect(all['5']!.html).toContain('3px double');
     expect(all['5']!.html).toContain('SELECTED');
+    expect(all['5']!.html).toContain(
+      `<a href="${TEST_BOOKING_URL}" style="color:#1b2b4b;text-decoration:underline;">Book a time with Jason</a>`,
+    );
+    expect(all['5']!.html).toContain('Please keep the phone number and booking link private.');
     expect(all['5']!.text.split('\n')[1]).toBe('8 December 2026');
-    expect(all['5']!.text).toContain('  Email: me@ycmjason.com\n  Phone: +44 7700 900123');
+    expect(all['5']!.text).toContain(
+      `  Email: me@ycmjason.com\n  Phone: +44 7700 900123\n  Book: ${TEST_BOOKING_URL}`,
+    );
+    expect(all['5']!.text).toContain(
+      'Book a time directly using the link above, or reply to this email with a few times that work for you and any extra context on the role.',
+    );
+
+    const escaped = renderDecisionEmail(accepted, {
+      ...decisionCtx,
+      bookingUrl: `${TEST_BOOKING_URL}?a=1&b=2`,
+    });
+    expect(escaped.html).toContain(`href="${TEST_BOOKING_URL}?a=1&amp;b=2"`);
+    expect(escaped.text).toContain(`  Book: ${TEST_BOOKING_URL}?a=1&b=2`);
+
+    const withoutBooking = renderDecisionEmail(accepted, { ...decisionCtx, bookingUrl: null });
+    expect(withoutBooking.html).not.toContain('Book a time with Jason');
+    expect(withoutBooking.text).not.toContain('Book:');
+    expect(withoutBooking.text).toContain('Please keep the phone number private.');
+    expect(withoutBooking.text).toContain(
+      'Send a short email with a few times that work for you and any extra context on the role.',
+    );
   });
 
   it('#5 footer says replies go to the contact address', () => {

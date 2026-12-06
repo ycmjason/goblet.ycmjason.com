@@ -181,6 +181,7 @@ a {
   text-transform: uppercase;
   color: rgb(195 184 166 / 0.82);
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+  pointer-events: none;
 }
 
 .utility a:any-link {
@@ -188,6 +189,7 @@ a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
+  pointer-events: auto;
 }
 
 .utility a:hover {
@@ -296,6 +298,37 @@ a {
   background: url("./assets/paper.webp") 0 0 / 640px auto;
   mix-blend-mode: multiply;
   opacity: 0.42;
+}
+
+.paper-handle {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.paper-handle[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.fold-paper-back {
+  background-image: linear-gradient(
+    155deg,
+    rgb(248 243 231) 0%,
+    rgb(235 225 204) 58%,
+    rgb(219 207 183) 100%
+  );
+}
+
+.fold-bleed-lines {
+  position: absolute;
+  inset: 14% 12%;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    180deg,
+    transparent 0 22px,
+    rgb(31 25 20 / 0.055) 22px 23px
+  );
 }
 
 .smallcaps {
@@ -692,6 +725,10 @@ a {
   color: var(--color-ink);
 }
 
+.paper-ctl[data-compact="true"] {
+  min-height: 22px;
+}
+
 .paper-ctl:not(:disabled) > span {
   border-bottom: 1px solid rgb(31 25 20 / 0.45);
   padding-bottom: 3px;
@@ -754,10 +791,25 @@ a {
   animation: age-line-breathe 4.8s ease-in-out infinite;
 }
 
+@keyframes cup-outline-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.fallback-cup-pulse {
+  animation: cup-outline-breathe 2.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .fallback-flame,
   .fallback-ember,
-  .fallback-age-line {
+  .fallback-age-line,
+  .fallback-cup-pulse {
     animation: none;
   }
   .fallback-ember {

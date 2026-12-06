@@ -57,6 +57,7 @@ export default defineConfig(({ mode }) => {
         TURNSTILE_SECRET_KEY: bindings.secret(),
         MIN_SALARY_GBP: bindings.secret(),
         CONTACT_PHONE: bindings.secret(),
+        BOOKING_URL: bindings.secret(),
         HMAC_SECRET: bindings.secret(),
         // Fail closed: every non-development mode defaults to production origins & ForwardEmail.
         ALLOWED_ORIGINS: bindings.text(

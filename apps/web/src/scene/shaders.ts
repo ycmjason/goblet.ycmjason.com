@@ -127,7 +127,7 @@ varying float vAlpha;
 varying float vHue;
 void main() {
   float d = length(gl_PointCoord - 0.5);
-  float a = smoothstep(0.5, 0.0, d) * vAlpha;
+  float a = (1.0 - smoothstep(0.0, 0.5, d)) * vAlpha;
   vec3 cold = mix(vec3(0.86, 0.92, 1.0), vec3(0.61, 0.75, 1.0), vHue);
   vec3 warm = mix(vec3(1.0, 0.85, 0.54), vec3(1.0, 0.6, 0.24), vHue);
   float warmth = clamp(uBurn + uWarmEmbers * step(0.62, vHue), 0.0, 1.0);
@@ -161,16 +161,16 @@ void main() {
   float inner = exp(-pow((d - (uRadius - 0.14)) / 0.008, 2.0)) * 0.45;
 
   float ticks = step(0.86, fract(angle * 72.0 / 6.2831853));
-  float tickBand = smoothstep(0.05, 0.0, abs(d - (uRadius - 0.07)));
+  float tickBand = 1.0 - smoothstep(0.0, 0.05, abs(d - (uRadius - 0.07)));
   float glyph = step(0.55, fract(angle * 18.0 / 6.2831853 + 0.25)) * step(fract(angle * 18.0 / 6.2831853 + 0.25), 0.62);
-  float glyphBand = smoothstep(0.035, 0.0, abs(d - (uRadius + 0.1)));
+  float glyphBand = 1.0 - smoothstep(0.0, 0.035, abs(d - (uRadius + 0.1)));
   float hatch = ticks * tickBand * 0.55 + glyph * glyphBand * 0.5;
 
   float pool = exp(-pow(d / 2.6, 2.0)) * 0.16;
   float grid = 0.0;
   vec2 tile = vPos / 1.15;
   vec2 g = abs(fract(tile - 0.5) - 0.5) / fwidth(tile);
-  grid = (1.0 - min(min(g.x, g.y), 1.0)) * exp(-pow(d / 5.2, 2.0)) * 0.09;
+  grid = (1.0 - min(min(g.x, g.y), 1.0)) * exp(-pow(d / 4.8, 2.0)) * 0.035;
 
   vec3 cool = vec3(0.36, 0.78, 1.0);
   vec3 amber = vec3(1.0, 0.71, 0.27);
@@ -219,6 +219,165 @@ void main() {
   vec3 core = mix(vec3(0.93, 0.98, 1.0), vec3(1.0, 0.95, 0.8), uBurn);
   vec3 edge = mix(vec3(0.2, 0.5, 1.0), vec3(1.0, 0.45, 0.12), uBurn);
   vec3 colour = mix(core, edge, smoothstep(0.15, 0.9, d));
+  gl_FragColor = vec4(colour * a, a);
+}
+`;
+
+/** Swirling radial flame vortex disc so high-angle orbits peering into the bowl see lush depth. */
+export const MOUTH_VORTEX_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vPos;
+uniform float uTime;
+uniform float uBurn;
+uniform float uIgnite;
+uniform float uRadius;
+uniform float uAlpha;
+uniform float uSeed;
+${NOISE}
+void main() {
+  vec2 p = vPos / uRadius;
+  float d = length(p);
+  if (d > 1.0) {
+    discard;
+  }
+  float angle = atan(p.y, p.x);
+  float t = uTime * (1.1 + uBurn * 0.7 + uIgnite * 0.6);
+  vec2 swirl = vec2(
+    cos(angle + d * 1.4 - t * 0.55),
+    sin(angle + d * 1.4 - t * 0.55)
+  ) * d * 2.2 + vec2(uSeed, -t * 0.9);
+  float n = fbm(swirl);
+  float radial = (1.0 - smoothstep(0.12, 1.0, d + (n - 0.5) * 0.34));
+  float wisps = smoothstep(0.22, 0.78, n + (1.0 - d) * 0.48);
+  float a = clamp(radial * wisps, 0.0, 1.0) * uAlpha;
+  vec3 outer = ramp3(vec3(0.10, 0.34, 1.0), vec3(0.86, 0.90, 0.96), vec3(0.88, 0.22, 0.06), uBurn);
+  vec3 mid = ramp3(vec3(0.42, 0.82, 1.0), vec3(1.0, 0.95, 0.86), vec3(1.0, 0.68, 0.22), uBurn);
+  vec3 core = mix(vec3(0.95, 0.99, 1.0), vec3(1.0, 0.96, 0.82), uBurn);
+  float heat = clamp((1.0 - d * 0.85) * (0.55 + 0.55 * n), 0.0, 1.0);
+  vec3 colour = mix(outer, mid, smoothstep(0.18, 0.58, heat));
+  colour = mix(colour, core, smoothstep(0.58, 0.92, heat));
+  gl_FragColor = vec4(colour * a, a);
+}
+`;
+
+/** Inverted-hull extruded vertex shader for the game-style cup silhouette outline glow. */
+export const CUP_OUTLINE_VERTEX = /* glsl */ `
+attribute float aTipFade;
+uniform float uThickness;
+uniform float uOutline;
+varying float vHeight;
+varying float vFade;
+void main() {
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  float dist = length(cameraPosition - worldPos.xyz);
+  float distScale = clamp(dist / 16.5, 0.52, 1.55);
+  float grow = uThickness * distScale * (0.55 + 0.45 * uOutline) * aTipFade;
+  vec3 extruded = position + normalize(normal) * grow;
+  vHeight = clamp((position.y - 2.24) / 3.58, 0.0, 1.0);
+  vFade = aTipFade;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(extruded, 1.0);
+}
+`;
+
+export const CUP_OUTLINE_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform float uOutline;
+uniform float uOpacity;
+varying float vHeight;
+varying float vFade;
+void main() {
+  vec3 gilt = vec3(0.93, 0.81, 0.52);
+  vec3 flameTint = vec3(0.66, 0.85, 1.0);
+  vec3 colour = mix(gilt, flameTint, smoothstep(0.58, 1.0, vHeight) * 0.55);
+  float alpha = clamp(uOutline * uOpacity * vFade, 0.0, 1.0);
+  if (alpha <= 0.002) {
+    discard;
+  }
+  gl_FragColor = vec4(colour * alpha, alpha);
+}
+`;
+
+/** Subtle additive Fresnel rim sheen hugging the carved cup edges whenever the outline glows. */
+export const CUP_FRESNEL_VERTEX = /* glsl */ `
+varying vec3 vNormalWorld;
+varying vec3 vViewDir;
+varying float vHeight;
+void main() {
+  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vNormalWorld = normalize(mat3(modelMatrix) * normal);
+  vViewDir = normalize(cameraPosition - worldPos.xyz);
+  vHeight = clamp((position.y - 2.24) / 3.58, 0.0, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * worldPos;
+}
+`;
+
+export const CUP_FRESNEL_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform float uOutline;
+varying vec3 vNormalWorld;
+varying vec3 vViewDir;
+varying float vHeight;
+void main() {
+  float ndotv = clamp(abs(dot(normalize(vNormalWorld), normalize(vViewDir))), 0.0, 1.0);
+  float rim = pow(1.0 - ndotv, 2.8);
+  vec3 gilt = vec3(0.94, 0.82, 0.54);
+  vec3 flameTint = vec3(0.62, 0.84, 1.0);
+  vec3 colour = mix(gilt, flameTint, smoothstep(0.55, 1.0, vHeight) * 0.55);
+  float alpha = rim * uOutline * 0.42;
+  gl_FragColor = vec4(colour * alpha, alpha);
+}
+`;
+
+/** Recessed Gothic lancet window backing: deep nocturnal indigo fading gently into fire bounce. */
+export const WINDOW_FRAGMENT = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform float uBurn;
+void main() {
+  float y = vUv.y;
+  float edge = 1.0 - smoothstep(0.28, 0.5, abs(vUv.x - 0.5));
+  vec3 bottom = mix(vec3(0.03, 0.05, 0.11), vec3(0.11, 0.05, 0.03), uBurn);
+  vec3 sky = mix(vec3(0.055, 0.085, 0.165), vec3(0.075, 0.065, 0.105), uBurn * 0.45);
+  vec3 top = vec3(0.035, 0.055, 0.115);
+  vec3 colour = mix(bottom, sky, smoothstep(0.12, 0.72, y));
+  colour = mix(colour, top, smoothstep(0.72, 1.0, y));
+  colour *= 0.62 + 0.38 * edge;
+  gl_FragColor = vec4(colour, 1.0);
+}
+`;
+
+/** Faint drifting hall dust motes for quiet parallax depth while orbiting or entering toss mode. */
+export const DUST_VERTEX = /* glsl */ `
+attribute vec4 aSeed;
+uniform float uTime;
+uniform float uPixelRatio;
+varying float vAlpha;
+void main() {
+  float angle = aSeed.x * 6.2831853 + uTime * (0.015 + aSeed.w * 0.012) * (aSeed.y > 0.5 ? 1.0 : -1.0);
+  float radius = 3.8 + aSeed.y * 9.8;
+  float y = 0.8 + mod(aSeed.z * 11.5 + uTime * (0.07 + aSeed.w * 0.06), 11.5);
+  vec3 pos = vec3(
+    cos(angle) * radius + sin(uTime * 0.4 + aSeed.z * 9.0) * 0.25,
+    y,
+    sin(angle) * radius + cos(uTime * 0.35 + aSeed.x * 7.0) * 0.25
+  );
+  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = (1.1 + aSeed.w * 1.8) * uPixelRatio * 42.0 / max(-mv.z, 1.0);
+  float fadeY = smoothstep(0.8, 2.2, y) * (1.0 - smoothstep(9.8, 12.3, y));
+  float twinkle = 0.55 + 0.45 * sin(uTime * (0.9 + aSeed.w * 1.1) + aSeed.x * 20.0);
+  vAlpha = fadeY * twinkle * (0.14 + 0.16 * (1.0 - (radius - 3.8) / 9.8));
+}
+`;
+
+export const DUST_FRAGMENT = /* glsl */ `
+precision highp float;
+uniform float uBurn;
+varying float vAlpha;
+void main() {
+  float d = length(gl_PointCoord - 0.5);
+  float a = (1.0 - smoothstep(0.05, 0.5, d)) * vAlpha;
+  vec3 colour = mix(vec3(0.62, 0.78, 1.0), vec3(1.0, 0.78, 0.48), uBurn);
   gl_FragColor = vec4(colour * a, a);
 }
 `;

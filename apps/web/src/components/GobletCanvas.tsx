@@ -9,6 +9,9 @@ type Props = {
   readonly width: number;
   readonly height: number;
   readonly visible: boolean;
+  readonly idleOutline: boolean;
+  readonly onGobletClick: () => void;
+  readonly onInteract: () => void;
   /** Receives the live engine once the lazy chunk has drawn its first frame. */
   readonly onReady: (engine: GobletEngine) => void;
   /** WebGL refused or lost its context: the page keeps the static poster. */
@@ -31,7 +34,7 @@ const afterFirstPaint = (run: () => void): (() => void) => {
 };
 
 /**
- * Mounts the transparent WebGL canvas and dynamically imports `../scene/gobletEngine` after the
+ * Mounts the WebGL Great Hall canvas and dynamically imports `../scene/gobletEngine` after the
  * first paint, so `three` lands in its own chunk off the critical path.
  */
 export const GobletCanvas = ({
@@ -40,12 +43,25 @@ export const GobletCanvas = ({
   width,
   height,
   visible,
+  idleOutline,
+  onGobletClick,
+  onInteract,
   onReady,
   onUnavailable,
 }: Props) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GobletEngine | undefined>(undefined);
-  const latest = useLatestRef({ layout, mode, width, height, onReady, onUnavailable });
+  const latest = useLatestRef({
+    layout,
+    mode,
+    width,
+    height,
+    idleOutline,
+    onGobletClick,
+    onInteract,
+    onReady,
+    onUnavailable,
+  });
 
   useEffect(() => {
     let disposed = false;
@@ -62,12 +78,15 @@ export const GobletCanvas = ({
             height: current.height,
             layout: current.layout,
             mode: current.mode,
+            onGobletClick: () => latest.current.onGobletClick(),
+            onInteract: () => latest.current.onInteract(),
             onContextLost: () => latest.current.onUnavailable(),
           });
           if (engine === undefined) {
             latest.current.onUnavailable();
             return;
           }
+          engine.setIdleOutline(current.idleOutline);
           engineRef.current = engine;
           requestAnimationFrame(() => {
             requestAnimationFrame(() => {
@@ -101,6 +120,10 @@ export const GobletCanvas = ({
   }, [layout]);
 
   useEffect(() => {
+    engineRef.current?.setIdleOutline(idleOutline);
+  }, [idleOutline]);
+
+  useEffect(() => {
     engineRef.current?.resize(width, height);
   }, [width, height]);
 
@@ -118,12 +141,19 @@ export const GobletCanvas = ({
     return () => window.removeEventListener('pointermove', onMove);
   }, []);
 
+  const interactive = visible && mode === 'arrival';
+
   return (
     <div aria-hidden="true">
       <canvas
         ref={canvasRef}
         className="hall-canvas"
-        style={{ opacity: visible ? 1 : 0, zIndex: 1 }}
+        style={{
+          opacity: visible ? 1 : 0,
+          zIndex: 1,
+          pointerEvents: interactive ? 'auto' : 'none',
+          touchAction: interactive ? 'none' : 'auto',
+        }}
       />
     </div>
   );

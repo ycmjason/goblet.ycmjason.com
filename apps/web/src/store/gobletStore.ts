@@ -12,8 +12,8 @@ import { createJSONStorage, persist, type StateStorage } from 'zustand/middlewar
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { SubmitErrorKind } from '../copy';
 import type { Draft, FieldName } from '../lib/validation';
-import { DESKTOP_MIN_WIDTH, type HallStage } from '../scene/layout';
-import type { AimArc, MissLine } from '../scene/resolveThrow';
+import type { HallStage } from '../scene/layout';
+import type { MissLine } from '../scene/resolveThrow';
 
 export type Stage = HallStage;
 
@@ -24,10 +24,13 @@ export type ServerFieldError = { readonly field: FieldName; readonly message: st
 export type GobletState = {
   readonly draft: Draft;
   readonly stage: Stage;
+  readonly practice: boolean;
+  readonly practiceHits: number;
+  readonly practiceStreak: number;
+  readonly lastPracticeLine: string | undefined;
   readonly missCount: number;
   readonly lastMissLine: string | undefined;
   readonly lastMissIndex: number | undefined;
-  readonly lastMissArc: AimArc | undefined;
   readonly submitError: SubmitErrorKind | undefined;
   readonly serverFieldError: ServerFieldError | undefined;
   readonly receiptEmail: string | undefined;
@@ -37,10 +40,14 @@ export type GobletState = {
   readonly submissionAttempted: boolean;
   readonly setField: <K extends EditableField>(field: K, value: Draft[K]) => void;
   readonly setStage: (stage: Stage) => void;
+  readonly startPractice: () => void;
+  readonly exitPractice: (nextStage: 'arrival' | 'form') => void;
+  readonly recordPracticeHit: (line: string) => void;
+  readonly beginFolding: () => void;
   readonly fold: () => void;
   readonly unfold: (focus?: FieldName) => void;
   readonly clearPendingFocus: () => void;
-  readonly recordMiss: (miss: MissLine, arc: AimArc) => void;
+  readonly recordMiss: (miss: MissLine) => void;
   readonly beginBurning: () => void;
   readonly submitSucceeded: (email: string) => void;
   readonly submitFailed: (kind: SubmitErrorKind, fieldError?: ServerFieldError) => void;
@@ -77,8 +84,7 @@ export const blankDraft = (): Draft => ({
   submissionId: randomUuid(),
 });
 
-export const initialStageFor = (viewportWidth: number | undefined): Stage =>
-  viewportWidth !== undefined && viewportWidth >= DESKTOP_MIN_WIDTH ? 'form' : 'arrival';
+export const initialStageFor = (_viewportWidth?: number): Stage => 'arrival';
 
 const viewportWidth = (): number | undefined =>
   typeof window === 'undefined' ? undefined : window.innerWidth;
@@ -159,7 +165,9 @@ const resetThrowState = {
   missCount: 0,
   lastMissLine: undefined,
   lastMissIndex: undefined,
-  lastMissArc: undefined,
+  practiceHits: 0,
+  practiceStreak: 0,
+  lastPracticeLine: undefined,
 } as const;
 
 export const createGobletStore = (
@@ -171,6 +179,7 @@ export const createGobletStore = (
       set => ({
         draft: blankDraft(),
         stage: initialStageFor(width),
+        practice: false,
         ...resetThrowState,
         submitError: undefined,
         serverFieldError: undefined,
@@ -192,15 +201,53 @@ export const createGobletStore = (
             };
           }),
         setStage: stage => set({ stage }),
-        fold: () => set({ stage: 'throw', serverFieldError: undefined }),
-        unfold: focus => set({ stage: 'form', pendingFocus: focus }),
+        startPractice: () =>
+          set({
+            practice: true,
+            stage: 'throw',
+            submitError: undefined,
+            ...resetThrowState,
+          }),
+        exitPractice: nextStage =>
+          set({
+            practice: false,
+            stage: nextStage,
+            ...resetThrowState,
+          }),
+        recordPracticeHit: line =>
+          set(state => ({
+            practiceHits: state.practiceHits + 1,
+            practiceStreak: state.practiceStreak + 1,
+            lastPracticeLine: line,
+            lastMissLine: undefined,
+          })),
+        beginFolding: () =>
+          set({
+            practice: false,
+            stage: 'folding',
+            serverFieldError: undefined,
+            practiceHits: 0,
+            practiceStreak: 0,
+            lastPracticeLine: undefined,
+          }),
+        fold: () =>
+          set({
+            practice: false,
+            stage: 'throw',
+            serverFieldError: undefined,
+            practiceHits: 0,
+            practiceStreak: 0,
+            lastPracticeLine: undefined,
+          }),
+        unfold: focus => set({ practice: false, stage: 'form', pendingFocus: focus }),
         clearPendingFocus: () => set({ pendingFocus: undefined }),
-        recordMiss: (miss, arc) =>
+        recordMiss: miss =>
           set(state => ({
             missCount: state.missCount + 1,
             lastMissLine: miss.line,
             lastMissIndex: miss.index,
-            lastMissArc: arc,
+            practiceStreak: 0,
+            lastPracticeLine: undefined,
           })),
         beginBurning: () => set({ stage: 'burning', submitError: undefined }),
         submitSucceeded: email =>
@@ -233,6 +280,7 @@ export const createGobletStore = (
           set({
             draft: blankDraft(),
             stage: 'form',
+            practice: false,
             ...resetThrowState,
             submitError: undefined,
             serverFieldError: undefined,

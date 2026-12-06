@@ -12,6 +12,7 @@ import {
   makeHarness,
   sentMails,
   submit,
+  TEST_BOOKING_URL,
   TEST_PHONE,
 } from './test-harness';
 
@@ -61,8 +62,29 @@ describe('GET /decide/:token/* is read-only', () => {
     expect(html).not.toContain('<script');
     expect(html).not.toContain('me@ycmjason.com');
     expect(html).not.toContain(TEST_PHONE);
+    expect(html).toContain('your direct email address and phone number.');
     expect(outcome(harness)?.outcome).toBe('pending_review');
     expect(mailCount(harness)).toBe(before);
+  });
+
+  it('mentions the booking link when BOOKING_URL is set without exposing the raw URL', async () => {
+    const { harness, token } = await setup({ BOOKING_URL: TEST_BOOKING_URL });
+    const confirm = await callWorker(harness, decideRequest(`/decide/${token}/accept`));
+    const confirmHtml = await confirm.text();
+    expect(confirmHtml).toContain('your direct email address, phone number, and booking link.');
+    expect(confirmHtml).not.toContain(TEST_BOOKING_URL);
+    expect(confirmHtml).not.toContain('calendar.example');
+
+    await callWorker(harness, decideRequest(`/decide/${token}/accept`, { method: 'POST' }));
+    const selected = sentMails(harness).at(-1);
+    expect(selected?.html).toContain(TEST_BOOKING_URL);
+    expect(selected?.text).toContain(`Book: ${TEST_BOOKING_URL}`);
+
+    const status = await (
+      await callWorker(harness, decideRequest(`/decide/${token}/status`))
+    ).text();
+    expect(status).not.toContain(TEST_BOOKING_URL);
+    expect(status).not.toContain('calendar.example');
   });
 
   it('renders the reject confirmation with a collapsed standard-message preview', async () => {
@@ -109,7 +131,7 @@ describe('POST /decide/:token/accept|reject', () => {
     expectSecurityHeaders(response);
     expect(outcome(harness)?.outcome).toBe('accepted');
     const selected = sentMails(harness).at(-1);
-    expect(selected?.subject).toBe('Your application to Jason Yu - selected');
+    expect(selected?.subject).toBe('🦉 Your application to Jason Yu - selected');
     expect(selected?.replyTo).toBe('me@ycmjason.com');
 
     const status = await callWorker(harness, decideRequest(`/decide/${token}/status`));
@@ -141,7 +163,7 @@ describe('POST /decide/:token/accept|reject', () => {
     );
     expect(outcome(harness)).toEqual({ outcome: 'rejected', custom_rejection_reason: note });
     const mail = sentMails(harness).at(-1);
-    expect(mail?.subject).toBe('Update on your application to Jason Yu');
+    expect(mail?.subject).toBe('🦉 Update on your application to Jason Yu');
     expect(mail?.html).toContain(
       'Not quite right.<br>&lt;script&gt;alert(1)&lt;/script&gt; &amp; thanks',
     );
@@ -308,7 +330,7 @@ describe('status page and one-time resend', () => {
     expect(ok.status).toBe(303);
     expect(ok.headers.get('location')).toBe(`/decide/${token}/status?resent=1`);
     expect(mailCount(harness)).toBe(before + 1);
-    expect(sentMails(harness).at(-1)?.subject).toBe('Your application to Jason Yu - selected');
+    expect(sentMails(harness).at(-1)?.subject).toBe('🦉 Your application to Jason Yu - selected');
 
     const replay = await callWorker(
       harness,

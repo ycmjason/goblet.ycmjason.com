@@ -17,6 +17,7 @@ import { TURNSTILE_VERIFY_URL } from './turnstile';
 
 export const TEST_MIN_SALARY = '123456';
 export const TEST_PHONE = '+44 7700 900123';
+export const TEST_BOOKING_URL = 'https://calendar.example/book/jason';
 export const TEST_HMAC_SECRET = 'test-hmac-secret-0123456789abcdef';
 export const TEST_ORIGIN = 'https://goblet.ycmjason.com';
 /** 6 December 2026 12:00:00 UTC. */

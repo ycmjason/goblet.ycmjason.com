@@ -4,7 +4,7 @@ import {
   MAX_EMAIL_CHARS,
   MAX_PITCH_CHARS,
 } from '@goblet/api';
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { ERRORS, FORM, HALL, pitchMilestone, SUBMIT_ERRORS } from '../copy';
 import { useTurnstile } from '../hooks/useTurnstile';
 import { turnstile } from '../lib/turnstile';
@@ -20,6 +20,7 @@ import {
 } from '../lib/validation';
 import { type EditableField, gobletStore, useGoblet } from '../store/gobletStore';
 import { Deckle } from './Deckle';
+import type { FoldOriginRect } from './FoldTransition';
 
 const ARRANGEMENTS: readonly Arrangement[] = ['remote', 'hybrid', 'onsite'];
 
@@ -67,10 +68,14 @@ const Label = ({
   </div>
 );
 
-type Props = { readonly isDesktop: boolean };
+type Props = {
+  readonly isDesktop: boolean;
+  readonly onRequestFold: (rect: FoldOriginRect | undefined) => void;
+};
 
 /** Stage 1: the deckled cotton-rag application, eight fields in a strict order. */
-export const ApplicationSheet = ({ isDesktop }: Props) => {
+export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
+  const sheetWrapRef = useRef<HTMLDivElement>(null);
   const draft = useGoblet(state => state.draft);
   const submitError = useGoblet(state => state.submitError);
   const serverFieldError = useGoblet(state => state.serverFieldError);
@@ -139,6 +144,9 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (gobletStore.getState().stage !== 'form') {
+      return;
+    }
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
@@ -157,7 +165,12 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
       return;
     }
     setNeedsHumanFirst(false);
-    gobletStore.getState().fold();
+    const bounds = sheetWrapRef.current?.getBoundingClientRect();
+    onRequestFold(
+      bounds === undefined
+        ? undefined
+        : { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
+    );
   };
 
   const showSlot = turnstileStatus === 'interactive';
@@ -173,15 +186,51 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
       onSubmit={onSubmit}
       className={
         isDesktop
-          ? 'sheet-scroll flex h-full flex-col gap-[11px] overflow-y-auto px-[34px] pt-[28px] pb-[22px]'
-          : 'flex flex-col gap-[14px] px-5 pt-[22px] pb-7'
+          ? 'sheet-scroll flex h-full flex-col gap-[9px] overflow-y-auto px-[34px] pt-[22px] pb-[18px]'
+          : 'flex flex-col gap-[14px] px-5 pt-[20px] pb-7'
       }
     >
       <div className="flex items-baseline justify-between gap-4">
         <h2 className="sheet-title m-0">{FORM.heading}</h2>
-        <span className="smallcaps whitespace-nowrap text-right">{date}</span>
+        <div className="flex items-baseline gap-4">
+          <span className="smallcaps whitespace-nowrap text-right">{date}</span>
+          {isDesktop ? (
+            <button
+              type="button"
+              data-compact="true"
+              className="paper-ctl text-[10px] tracking-[0.18em] text-ink-faded hover:text-ink"
+              onClick={() => gobletStore.getState().setStage('arrival')}
+            >
+              <span>{HALL.putDownApplication}</span>
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="rule-double" />
+      <div
+        className={
+          isDesktop
+            ? '-mt-0.5 flex items-center justify-center border-b border-[rgb(31_25_20/0.12)] pb-1.5'
+            : '-my-1 flex items-center justify-center border-b border-[rgb(31_25_20/0.12)]'
+        }
+      >
+        <button
+          type="button"
+          data-compact={isDesktop ? 'true' : undefined}
+          className={
+            isDesktop
+              ? 'paper-ctl text-[10.5px] tracking-[0.2em] text-ink-faded hover:text-ink'
+              : 'paper-ctl text-[11px] tracking-[0.2em] text-ink-faded hover:text-ink'
+          }
+          onClick={() => {
+            if (gobletStore.getState().stage === 'form') {
+              gobletStore.getState().startPractice();
+            }
+          }}
+        >
+          <span>{HALL.justThrow}</span>
+        </button>
+      </div>
 
       {invalidBanner === undefined ? null : (
         <div className="paper-notice" role="alert">
@@ -426,9 +475,16 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
           />
         ) : null}
         <button type="submit" className={`press ${isDesktop ? '' : 'w-full'}`}>
-          <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">
-            <path d="M1 3 L17 2 L17.5 14 L1.5 15 Z" fill="none" stroke="#efe7d5" strokeWidth="1" />
-            <path d="M1 3 L9 10 L17 2" fill="none" stroke="#c8a55a" strokeWidth="1" />
+          <svg width="15" height="17" viewBox="0 0 15 17" aria-hidden="true">
+            <path
+              d="M3.5 2.5 H13.5 V15.5 H3.5 Z"
+              fill="none"
+              stroke="#c8a55a"
+              strokeOpacity="0.6"
+              strokeWidth="0.9"
+            />
+            <path d="M1.5 1 H11.5 V14 H1.5 Z" fill="#172030" stroke="#efe7d5" strokeWidth="1" />
+            <path d="M1.5 7.5 H11.5 M6.5 1 V14" fill="none" stroke="#c8a55a" strokeWidth="0.9" />
           </svg>
           {FORM.fold}
         </button>
@@ -441,7 +497,11 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
   );
 
   if (isDesktop) {
-    return sheet;
+    return (
+      <div ref={sheetWrapRef} className="h-full">
+        {sheet}
+      </div>
+    );
   }
   return (
     <div className="relative z-10 min-h-dvh pb-6">
@@ -457,7 +517,9 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
           <span>{HALL.putDownApplication}</span>
         </button>
       </div>
-      <div className="paper-shadow mx-[10px] mt-2">{sheet}</div>
+      <div ref={sheetWrapRef} className="paper-shadow mx-[10px] mt-2">
+        {sheet}
+      </div>
     </div>
   );
 };

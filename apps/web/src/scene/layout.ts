@@ -1,10 +1,10 @@
 /**
  * Shared Great Hall framing, in CSS pixels. Both renderers (the lazy Three.js engine and the static
- * SVG fallback) place the Goblet's rim exactly where this says, so the DOM aiming arc, the flying
- * envelope, and the visible mouth of the Goblet always agree.
+ * SVG fallback) place the Goblet's rim exactly where this says, so the folded paper, the 3D lane,
+ * and the visible mouth of the Goblet always agree.
  */
 
-export type HallStage = 'arrival' | 'form' | 'throw' | 'burning' | 'receipt';
+export type HallStage = 'arrival' | 'form' | 'folding' | 'throw' | 'burning' | 'receipt';
 
 export type HallLayout = {
   /** Rim centre, CSS px from the viewport's top-left. */
@@ -24,6 +24,17 @@ export const RIM_TO_FLOOR_UNITS = 582;
 export const RIM_HALF_WIDTH_UNITS = 100;
 export const RIM_HALF_DEPTH_UNITS = 22;
 
+/** Aspect ratio (height / width) of the quarter-folded parchment note (`180 x 214`). */
+export const FOLDED_PAPER_RATIO = 214 / 180;
+
+/** Resting CSS width of the quarter-folded application paper. */
+export const foldedPaperWidth = (width: number, height: number): number => {
+  if (width >= DESKTOP_MIN_WIDTH) {
+    return Math.round(clamp(Math.min(height * 0.165, width * 0.12), 116, 150));
+  }
+  return Math.round(clamp(Math.min(118, height * 0.142, width * 0.31), 88, 118));
+};
+
 /** The desktop lockup and whisper line occupy roughly this top-left box (CSS px). */
 const LOCKUP_RIGHT = 410;
 const LOCKUP_BOTTOM = 175;
@@ -41,14 +52,20 @@ export const desktopSheetWidth = (width: number): number => clamp(width - 560, 4
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value));
 
-const isCentred = (stage: HallStage): boolean => stage === 'throw' || stage === 'burning';
+const isTossLane = (stage: HallStage): boolean =>
+  stage === 'folding' || stage === 'throw' || stage === 'burning';
 
 export const computeHallLayout = (width: number, height: number, stage: HallStage): HallLayout => {
   if (width >= DESKTOP_MIN_WIDTH) {
-    const scale = clamp(Math.min(height / 900, width / 1440) * 0.84, 0.5, 1.05);
-    if (isCentred(stage)) {
-      return { rimX: width * 0.583, rimY: height * 0.385, scale };
+    if (stage === 'arrival') {
+      const scale = clamp(Math.min(height / 900, width / 1440) * 0.7, 0.46, 0.9);
+      return { rimX: width / 2, rimY: height * 0.37, scale };
     }
+    if (isTossLane(stage)) {
+      const scale = clamp(Math.min(height / 900, width / 1440) * 0.56, 0.38, 0.72);
+      return { rimX: width / 2, rimY: height * 0.32, scale };
+    }
+    const scale = clamp(Math.min(height / 900, width / 1440) * 0.84, 0.5, 1.05);
     // Anchor the Goblet in the left column beside the open sheet, clear of the lockup.
     const column = width - desktopSheetWidth(width) - SHEET_MARGIN;
     const rightmost = column - PEDESTAL_HALF_WIDTH_UNITS * scale - 12;
@@ -70,17 +87,19 @@ export const computeHallLayout = (width: number, height: number, stage: HallStag
       scale: lowered,
     };
   }
-  const scale = clamp(Math.min(width / 375, height / 812) * 0.5, 0.36, 0.72);
-  if (isCentred(stage)) {
-    return { rimX: width / 2, rimY: height * 0.33, scale };
+  if (isTossLane(stage)) {
+    const scale = clamp(Math.min(width / 375, height / 812) * 0.42, 0.28, 0.56);
+    return { rimX: width / 2, rimY: height * 0.305, scale };
   }
-  return { rimX: width / 2, rimY: height * 0.44, scale };
+  const scale = clamp(Math.min(width / 375, height / 812) * 0.5, 0.35, 0.7);
+  return { rimX: width / 2, rimY: height * 0.425, scale };
 };
 
-/** Where the folded application rests, ready to be thrown (CSS px, its centre). */
+/** Where the folded application rests dead-centre at the bottom of the toss lane (CSS px). */
 export const computeRestPoint = (width: number, height: number): { x: number; y: number } => {
+  const paperH = foldedPaperWidth(width, height) * FOLDED_PAPER_RATIO;
   if (width >= DESKTOP_MIN_WIDTH) {
-    return { x: width * 0.328, y: height * 0.68 };
+    return { x: width / 2, y: height - Math.max(122, paperH * 0.5 + 56) };
   }
-  return { x: width * 0.48, y: height * 0.765 };
+  return { x: width / 2, y: height - Math.max(152, paperH * 0.5 + 98) };
 };

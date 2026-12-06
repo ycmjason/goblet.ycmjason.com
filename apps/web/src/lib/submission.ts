@@ -41,7 +41,7 @@ const fail = (failure: SubmitFailure) => {
 
 export const startSubmission = (): void => {
   const store = gobletStore.getState();
-  if (active !== undefined || store.stage === 'burning') {
+  if (store.practice || active !== undefined || store.stage === 'burning') {
     return;
   }
   store.beginBurning();

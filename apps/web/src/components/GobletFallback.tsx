@@ -1,4 +1,4 @@
-import { type CSSProperties, memo } from 'react';
+import { type CSSProperties, memo, useEffect, useRef, useState } from 'react';
 import { DENSE, RUNE_BAND, radiusAt } from '../scene/gobletProfile';
 import type { HallLayout } from '../scene/layout';
 
@@ -229,243 +229,339 @@ type Props = {
   readonly warm: boolean;
   readonly visible: boolean;
   readonly animate: boolean;
+  readonly interactive?: boolean;
+  readonly idleOutline?: boolean;
+  readonly onGobletClick?: () => void;
 };
 
-export const GobletFallback = memo(({ layout, warm, visible, animate }: Props) => {
-  const { rimX, rimY, scale } = layout;
-  const style: CSSProperties = {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    width: VIEW.width,
-    height: VIEW.height,
-    transformOrigin: '0 0',
-    transform: `translate(${rimX + VIEW.left * scale}px, ${rimY + VIEW.top * scale}px) scale(${scale})`,
-    transition: animate
-      ? 'transform 900ms cubic-bezier(.22,.7,.2,1), opacity 700ms ease'
-      : 'opacity 700ms ease',
-    opacity: visible ? 1 : 0,
-    pointerEvents: 'none',
-  };
-  const ring = warm ? WARM.ring : COOL.ring;
-  return (
-    <div className="hall-stage" style={{ zIndex: 1 }} aria-hidden="true">
-      <svg
-        viewBox={`${VIEW.left} ${VIEW.top} ${VIEW.width} ${VIEW.height}`}
-        style={style}
-        aria-hidden="true"
-        data-goblet-fallback=""
-      >
-        <defs>
-          <filter id="fb-blur-soft" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="9" />
-          </filter>
-          <filter id="fb-blur-mid" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="5" />
-          </filter>
-          <filter id="fb-blur-core" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="2.5" />
-          </filter>
-          <filter id="fb-ring-glow" x="-20%" y="-50%" width="140%" height="200%">
-            <feGaussianBlur stdDeviation="3" />
-          </filter>
-          <linearGradient id="fb-stone-side" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0" stopColor="#050506" />
-            <stop offset="0.2" stopColor="#141820" />
-            <stop offset="0.45" stopColor="#2a2f3b" />
-            <stop offset="0.58" stopColor="#2b303b" />
-            <stop offset="0.8" stopColor="#131619" />
-            <stop offset="1" stopColor="#040405" />
-          </linearGradient>
-          <linearGradient id="fb-stone-light" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor="currentColor" stopOpacity="0.22" />
-            <stop offset="0.5" stopColor="currentColor" stopOpacity="0.04" />
-            <stop offset="1" stopColor="#000" stopOpacity="0.35" />
-          </linearGradient>
-          <radialGradient id="fb-stone-top" cx="0.5" cy="0.35" r="0.6">
-            <stop offset="0" stopColor="#343c52" />
-            <stop offset="0.55" stopColor="#1d212c" />
-            <stop offset="1" stopColor="#0c0d11" />
-          </radialGradient>
-          <linearGradient id="fb-wood" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0" stopColor="#050302" />
-            <stop offset="0.16" stopColor="#1a100a" />
-            <stop offset="0.4" stopColor="#3a2516" />
-            <stop offset="0.56" stopColor="#46301d" />
-            <stop offset="0.74" stopColor="#24170d" />
-            <stop offset="1" stopColor="#040302" />
-          </linearGradient>
-          <linearGradient id="fb-wood-glow" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stopColor={warm ? '#ff9a3d' : '#4a8dff'} stopOpacity="0.32" />
-            <stop offset="0.35" stopColor={warm ? '#ff9a3d' : '#4a8dff'} stopOpacity="0.06" />
-            <stop offset="1" stopColor="#000" stopOpacity="0" />
-          </linearGradient>
-          <radialGradient id="fb-mouth" cx="0.5" cy="0.4" r="0.6">
-            <stop offset="0" stopColor={warm ? '#ffe2a8' : '#dff3ff'} />
-            <stop offset="0.6" stopColor={warm ? '#ff9a3d' : '#6aa8ff'} />
-            <stop offset="1" stopColor={warm ? '#5a1a08' : '#0c1c4a'} />
-          </radialGradient>
-          <radialGradient id="fb-pool" cx="0.5" cy="0.5" r="0.5">
-            <stop offset="0" stopColor={warm ? 'rgba(255,150,60,0.3)' : 'rgba(70,125,255,0.28)'} />
-            <stop offset="1" stopColor="rgba(0,0,0,0)" />
-          </radialGradient>
-          <clipPath id="fb-body-clip">
-            <path d={silhouette} />
-          </clipPath>
-        </defs>
+export const GobletFallback = memo(
+  ({
+    layout,
+    warm,
+    visible,
+    animate,
+    interactive = false,
+    idleOutline = false,
+    onGobletClick,
+  }: Props) => {
+    const [hovered, setHovered] = useState(false);
+    const hitRef = useRef<SVGPathElement>(null);
+    const { rimX, rimY, scale } = layout;
+    const canClick = visible && interactive && onGobletClick !== undefined;
+    const showCupOutline = canClick && (hovered || idleOutline);
 
-        {/* Floor pool and the Age Line */}
-        <ellipse cx="0" cy="600" rx="420" ry="90" fill="url(#fb-pool)" />
-        <ellipse
-          cx="0"
-          cy="590"
-          rx="240"
-          ry="44"
-          fill="rgba(0,0,0,0.6)"
-          filter="url(#fb-blur-soft)"
-        />
-        <g className={animate ? 'fallback-age-line' : undefined}>
-          <ellipse
-            cx="0"
-            cy="592"
-            rx="255"
-            ry="56"
-            fill="none"
-            stroke={ring}
-            strokeOpacity="0.5"
-            strokeWidth="5"
-            filter="url(#fb-ring-glow)"
-          />
-          <ellipse
-            cx="0"
-            cy="592"
-            rx="255"
-            ry="56"
-            fill="none"
-            stroke={ring}
-            strokeOpacity="0.75"
-            strokeWidth="1.2"
-          />
-          <ellipse
-            cx="0"
-            cy="592"
-            rx="241"
-            ry="53"
-            fill="none"
-            stroke={ring}
-            strokeOpacity="0.55"
-            strokeWidth="2.4"
-            strokeDasharray="1.2 9"
-          />
-          <ellipse
-            cx="0"
-            cy="592"
-            rx="266"
-            ry="58.5"
-            fill="none"
-            stroke={ring}
-            strokeOpacity="0.4"
-            strokeWidth="1.2"
-            strokeDasharray="5 22"
-          />
-        </g>
-
-        {PEDESTAL.map(c => (
-          <StoneCylinder key={c.top} c={c} warm={warm} />
-        ))}
-        <ellipse
-          cx="0"
-          cy="360"
-          rx="130"
-          ry="26"
-          fill="rgba(0,0,0,0.55)"
-          filter="url(#fb-blur-mid)"
-        />
-
-        {/* The carved cup */}
-        <path d={silhouette} fill="url(#fb-wood)" />
-        <g clipPath="url(#fb-body-clip)">
-          <path d={silhouette} fill="url(#fb-wood-glow)" />
-          {facets.map((facet, i) => (
-            <g key={i}>
-              <path d={facet.d} fill="none" stroke="rgba(0,0,0,0.45)" strokeWidth="1.2" />
-              <path
-                d={facet.d}
-                transform="translate(1 0)"
-                fill="none"
-                stroke={`rgba(165,190,240,${0.05 + 0.08 * facet.light})`}
-                strokeWidth="0.8"
+    useEffect(() => {
+      const target = hitRef.current;
+      if (!canClick || target === null) {
+        setHovered(false);
+        return;
+      }
+      const onEnter = (event: PointerEvent) => {
+        if (event.pointerType === 'mouse') {
+          setHovered(true);
+        }
+      };
+      const onLeave = () => setHovered(false);
+      const onClick = () => {
+        setHovered(false);
+        onGobletClick();
+      };
+      target.addEventListener('pointerenter', onEnter);
+      target.addEventListener('pointerleave', onLeave);
+      target.addEventListener('click', onClick);
+      return () => {
+        target.removeEventListener('pointerenter', onEnter);
+        target.removeEventListener('pointerleave', onLeave);
+        target.removeEventListener('click', onClick);
+      };
+    }, [canClick, onGobletClick]);
+    const style: CSSProperties = {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      width: VIEW.width,
+      height: VIEW.height,
+      transformOrigin: '0 0',
+      transform: `translate(${rimX + VIEW.left * scale}px, ${rimY + VIEW.top * scale}px) scale(${scale})`,
+      transition: animate
+        ? 'transform 900ms cubic-bezier(.22,.7,.2,1), opacity 700ms ease'
+        : 'opacity 700ms ease',
+      opacity: visible ? 1 : 0,
+      pointerEvents: 'none',
+    };
+    const ring = warm ? WARM.ring : COOL.ring;
+    return (
+      <div className="hall-stage" style={{ zIndex: 1 }} aria-hidden="true">
+        <svg
+          viewBox={`${VIEW.left} ${VIEW.top} ${VIEW.width} ${VIEW.height}`}
+          style={style}
+          aria-hidden="true"
+          data-goblet-fallback=""
+        >
+          <defs>
+            <linearGradient id="fb-cup-outline" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0" stopColor="#edcf85" />
+              <stop offset="0.62" stopColor="#edcf85" />
+              <stop offset="1" stopColor="#b0d8ff" />
+            </linearGradient>
+            <filter id="fb-outline-glow" x="-25%" y="-15%" width="150%" height="130%">
+              <feGaussianBlur stdDeviation="5.5" />
+            </filter>
+            <filter id="fb-blur-soft" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="9" />
+            </filter>
+            <filter id="fb-blur-mid" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="5" />
+            </filter>
+            <filter id="fb-blur-core" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="2.5" />
+            </filter>
+            <filter id="fb-ring-glow" x="-20%" y="-50%" width="140%" height="200%">
+              <feGaussianBlur stdDeviation="3" />
+            </filter>
+            <linearGradient id="fb-stone-side" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stopColor="#050506" />
+              <stop offset="0.2" stopColor="#141820" />
+              <stop offset="0.45" stopColor="#2a2f3b" />
+              <stop offset="0.58" stopColor="#2b303b" />
+              <stop offset="0.8" stopColor="#131619" />
+              <stop offset="1" stopColor="#040405" />
+            </linearGradient>
+            <linearGradient id="fb-stone-light" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="currentColor" stopOpacity="0.22" />
+              <stop offset="0.5" stopColor="currentColor" stopOpacity="0.04" />
+              <stop offset="1" stopColor="#000" stopOpacity="0.35" />
+            </linearGradient>
+            <radialGradient id="fb-stone-top" cx="0.5" cy="0.35" r="0.6">
+              <stop offset="0" stopColor="#343c52" />
+              <stop offset="0.55" stopColor="#1d212c" />
+              <stop offset="1" stopColor="#0c0d11" />
+            </radialGradient>
+            <linearGradient id="fb-wood" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" stopColor="#050302" />
+              <stop offset="0.16" stopColor="#1a100a" />
+              <stop offset="0.4" stopColor="#3a2516" />
+              <stop offset="0.56" stopColor="#46301d" />
+              <stop offset="0.74" stopColor="#24170d" />
+              <stop offset="1" stopColor="#040302" />
+            </linearGradient>
+            <linearGradient id="fb-wood-glow" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor={warm ? '#ff9a3d' : '#4a8dff'} stopOpacity="0.32" />
+              <stop offset="0.35" stopColor={warm ? '#ff9a3d' : '#4a8dff'} stopOpacity="0.06" />
+              <stop offset="1" stopColor="#000" stopOpacity="0" />
+            </linearGradient>
+            <radialGradient id="fb-mouth" cx="0.5" cy="0.4" r="0.6">
+              <stop offset="0" stopColor={warm ? '#ffe2a8' : '#dff3ff'} />
+              <stop offset="0.6" stopColor={warm ? '#ff9a3d' : '#6aa8ff'} />
+              <stop offset="1" stopColor={warm ? '#5a1a08' : '#0c1c4a'} />
+            </radialGradient>
+            <radialGradient id="fb-pool" cx="0.5" cy="0.5" r="0.5">
+              <stop
+                offset="0"
+                stopColor={warm ? 'rgba(255,150,60,0.3)' : 'rgba(70,125,255,0.28)'}
               />
-            </g>
-          ))}
-          <path d={runeBand} fill="rgba(0,0,0,0.45)" />
-          {[RUNE_BAND[0], RUNE_BAND[1], 186].map(depth => (
-            <path
-              key={depth}
-              d={`M ${arcAround(depth)}`}
-              fill="none"
-              stroke="#be944a"
-              strokeOpacity="0.8"
-              strokeWidth="1.4"
-            />
-          ))}
-          {runes.map((rune, i) => (
-            <path
-              key={i}
-              d={rune.glyph}
-              transform={`translate(${rune.x - 4 * rune.squash} ${rune.y - 7}) scale(${0.85 * rune.squash} 0.85)`}
-              fill="none"
-              stroke="#d2ad66"
-              strokeOpacity={0.25 + 0.7 * rune.squash}
-              strokeWidth="1.5"
-            />
-          ))}
-          {[210, 270].map(depth => (
-            <ellipse
-              key={depth}
-              cx="0"
-              cy={depth}
-              rx={radiusAt(depth) + 3}
-              ry={(radiusAt(depth) + 3) * TILT}
-              fill="none"
-              stroke="#d2ad66"
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeDasharray="0.1 5"
-            />
-          ))}
-        </g>
+              <stop offset="1" stopColor="rgba(0,0,0,0)" />
+            </radialGradient>
+            <clipPath id="fb-body-clip">
+              <path d={silhouette} />
+            </clipPath>
+          </defs>
 
-        {/* The mouth, the flame, then the near lip over the flame's base */}
-        <ellipse cx="0" cy="0" rx="98" ry="21" fill="url(#fb-mouth)" />
-        <g style={{ mixBlendMode: 'screen' }}>
-          <g style={{ opacity: warm ? 0 : 1, transition: 'opacity 900ms ease' }}>
-            <Flame palette={COOL} id="fb-cool" />
-          </g>
-          <g style={{ opacity: warm ? 1 : 0, transition: 'opacity 600ms ease' }}>
-            <Flame palette={WARM} id="fb-warm" />
-          </g>
-          {EMBERS.map((ember, i) => (
-            <circle
-              key={i}
-              className={animate ? 'fallback-ember' : undefined}
-              cx={ember.x}
-              cy={ember.y}
-              r={ember.r}
-              fill={warm && i % 2 === 0 ? '#ffd98a' : '#dbe8ff'}
-              style={{ animationDelay: ember.delay }}
+          {/* Floor pool and the Age Line */}
+          <ellipse cx="0" cy="600" rx="420" ry="90" fill="url(#fb-pool)" />
+          <ellipse
+            cx="0"
+            cy="590"
+            rx="240"
+            ry="44"
+            fill="rgba(0,0,0,0.6)"
+            filter="url(#fb-blur-soft)"
+          />
+          <g className={animate ? 'fallback-age-line' : undefined}>
+            <ellipse
+              cx="0"
+              cy="592"
+              rx="255"
+              ry="56"
+              fill="none"
+              stroke={ring}
+              strokeOpacity="0.5"
+              strokeWidth="5"
+              filter="url(#fb-ring-glow)"
             />
+            <ellipse
+              cx="0"
+              cy="592"
+              rx="255"
+              ry="56"
+              fill="none"
+              stroke={ring}
+              strokeOpacity="0.75"
+              strokeWidth="1.2"
+            />
+            <ellipse
+              cx="0"
+              cy="592"
+              rx="241"
+              ry="53"
+              fill="none"
+              stroke={ring}
+              strokeOpacity="0.55"
+              strokeWidth="2.4"
+              strokeDasharray="1.2 9"
+            />
+            <ellipse
+              cx="0"
+              cy="592"
+              rx="266"
+              ry="58.5"
+              fill="none"
+              stroke={ring}
+              strokeOpacity="0.4"
+              strokeWidth="1.2"
+              strokeDasharray="5 22"
+            />
+          </g>
+
+          {PEDESTAL.map(c => (
+            <StoneCylinder key={c.top} c={c} warm={warm} />
           ))}
-        </g>
-        <path d="M -100 0 A 100 22 0 0 0 100 0" fill="none" stroke="#3a2516" strokeWidth="5" />
-        <path
-          d="M -99 1.5 A 99 21 0 0 0 99 1.5"
-          fill="none"
-          stroke="#c8a55a"
-          strokeOpacity="0.75"
-          strokeWidth="1.6"
-        />
-      </svg>
-    </div>
-  );
-});
+          <ellipse
+            cx="0"
+            cy="360"
+            rx="130"
+            ry="26"
+            fill="rgba(0,0,0,0.55)"
+            filter="url(#fb-blur-mid)"
+          />
+
+          {/* Cup-only luminous silhouette outline in arrival (matches 3D hover/idle glow) */}
+          <g
+            className={
+              showCupOutline && idleOutline && !hovered && animate
+                ? 'fallback-cup-pulse'
+                : undefined
+            }
+            style={{
+              opacity: showCupOutline ? 1 : 0,
+              transition: animate ? 'opacity 220ms ease' : 'none',
+              pointerEvents: 'none',
+            }}
+          >
+            <path
+              d={silhouette}
+              fill="none"
+              stroke="url(#fb-cup-outline)"
+              strokeWidth="12"
+              strokeOpacity="0.48"
+              strokeLinejoin="round"
+              filter="url(#fb-outline-glow)"
+            />
+            <path
+              d={silhouette}
+              fill="none"
+              stroke="url(#fb-cup-outline)"
+              strokeWidth="5.2"
+              strokeOpacity="0.92"
+              strokeLinejoin="round"
+            />
+          </g>
+
+          {/* The carved cup */}
+          <path d={silhouette} fill="url(#fb-wood)" />
+          <g clipPath="url(#fb-body-clip)">
+            <path d={silhouette} fill="url(#fb-wood-glow)" />
+            {facets.map((facet, i) => (
+              <g key={i}>
+                <path d={facet.d} fill="none" stroke="rgba(0,0,0,0.45)" strokeWidth="1.2" />
+                <path
+                  d={facet.d}
+                  transform="translate(1 0)"
+                  fill="none"
+                  stroke={`rgba(165,190,240,${0.05 + 0.08 * facet.light})`}
+                  strokeWidth="0.8"
+                />
+              </g>
+            ))}
+            <path d={runeBand} fill="rgba(0,0,0,0.45)" />
+            {[RUNE_BAND[0], RUNE_BAND[1], 186].map(depth => (
+              <path
+                key={depth}
+                d={`M ${arcAround(depth)}`}
+                fill="none"
+                stroke="#be944a"
+                strokeOpacity="0.8"
+                strokeWidth="1.4"
+              />
+            ))}
+            {runes.map((rune, i) => (
+              <path
+                key={i}
+                d={rune.glyph}
+                transform={`translate(${rune.x - 4 * rune.squash} ${rune.y - 7}) scale(${0.85 * rune.squash} 0.85)`}
+                fill="none"
+                stroke="#d2ad66"
+                strokeOpacity={0.25 + 0.7 * rune.squash}
+                strokeWidth="1.5"
+              />
+            ))}
+            {[210, 270].map(depth => (
+              <ellipse
+                key={depth}
+                cx="0"
+                cy={depth}
+                rx={radiusAt(depth) + 3}
+                ry={(radiusAt(depth) + 3) * TILT}
+                fill="none"
+                stroke="#d2ad66"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray="0.1 5"
+              />
+            ))}
+          </g>
+
+          {/* The mouth, the flame, then the near lip over the flame's base */}
+          <ellipse cx="0" cy="0" rx="98" ry="21" fill="url(#fb-mouth)" />
+          <g style={{ mixBlendMode: 'screen' }}>
+            <g style={{ opacity: warm ? 0 : 1, transition: 'opacity 900ms ease' }}>
+              <Flame palette={COOL} id="fb-cool" />
+            </g>
+            <g style={{ opacity: warm ? 1 : 0, transition: 'opacity 600ms ease' }}>
+              <Flame palette={WARM} id="fb-warm" />
+            </g>
+            {EMBERS.map((ember, i) => (
+              <circle
+                key={i}
+                className={animate ? 'fallback-ember' : undefined}
+                cx={ember.x}
+                cy={ember.y}
+                r={ember.r}
+                fill={warm && i % 2 === 0 ? '#ffd98a' : '#dbe8ff'}
+                style={{ animationDelay: ember.delay }}
+              />
+            ))}
+          </g>
+          <path d="M -100 0 A 100 22 0 0 0 100 0" fill="none" stroke="#3a2516" strokeWidth="5" />
+          <path
+            d="M -99 1.5 A 99 21 0 0 0 99 1.5"
+            fill="none"
+            stroke="#c8a55a"
+            strokeOpacity="0.75"
+            strokeWidth="1.6"
+          />
+          {canClick ? (
+            <path
+              ref={hitRef}
+              d={silhouette}
+              fill="transparent"
+              stroke="transparent"
+              strokeWidth="22"
+              style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+            />
+          ) : null}
+        </svg>
+      </div>
+    );
+  },
+);

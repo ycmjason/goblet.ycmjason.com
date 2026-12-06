@@ -43,7 +43,12 @@ export const formatLondonDate = (epochMs: number): string => {
 /** `180,000` — the `£` sign is part of each template, mirroring the copy spec. */
 export const formatSalaryDigits = (amount: number): string => formatGbp(amount).replace(/^£/, '');
 
-/** Final guard for `Subject:` headers: 7-bit printable ASCII only. */
+/** Leading owl emblem placed on every outbound email `Subject:` header (U+1F989 + space). */
+export const OWL_PREFIX = '🦉 ';
+
+/** Final guard for `Subject:` headers after `OWL_PREFIX`: 7-bit printable ASCII only. */
 export const toAsciiSubject = (subject: string): string => sanitizeAsciiForSubject(subject, 200);
 
 export const isAsciiSubject = (subject: string): boolean => /^[\x20-\x7e]*$/.test(subject);
+
+export const withOwlPrefix = (subject: string): string => `${OWL_PREFIX}${toAsciiSubject(subject)}`;

@@ -18,6 +18,7 @@ export interface WorkerEnv {
   readonly TURNSTILE_SECRET_KEY?: string;
   readonly MIN_SALARY_GBP?: string;
   readonly CONTACT_PHONE?: string;
+  readonly BOOKING_URL?: string;
   readonly HMAC_SECRET?: string;
   readonly ALLOWED_ORIGINS?: string;
   readonly PUBLIC_ORIGIN?: string;
@@ -39,6 +40,7 @@ export const DEFAULT_OWNER_EMAIL = 'me@ycmjason.com';
 export const DEFAULT_PUBLIC_ORIGIN = 'https://goblet.ycmjason.com';
 export const DEFAULT_MAX_DAILY_APPLICATIONS = 150;
 export const MIN_HMAC_SECRET_CHARS = 16;
+export const MAX_BOOKING_URL_CHARS = 512;
 
 export interface PublicConfig {
   readonly allowedOrigins: ReadonlySet<string>;
@@ -57,6 +59,8 @@ export interface SecretConfig {
   readonly turnstileSecretKey: Redacted.Redacted<string>;
   readonly minSalaryGbp: Redacted.Redacted<number>;
   readonly contactPhone: Redacted.Redacted<string>;
+  /** Optional runtime secret (`https:` URL) revealed only in manual acceptance email `#5`. */
+  readonly bookingUrl: Redacted.Redacted<string> | null;
   readonly hmacSecret: Redacted.Redacted<string>;
 }
 
@@ -82,6 +86,43 @@ export const parseStrictPositiveInt = (raw: string | undefined, max: number): nu
     return null;
   }
   return parsed;
+};
+
+const hasWhitespaceOrControl = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) {
+      return true;
+    }
+  }
+  return /\s/.test(value);
+};
+
+const parseOptionalHttpsUrl = (
+  raw: string | undefined,
+  maxLength: number,
+): { readonly ok: true; readonly value: string | null } | { readonly ok: false } => {
+  const value = trimmed(raw);
+  if (value === '') {
+    return { ok: true, value: null };
+  }
+  if (value.length > maxLength || hasWhitespaceOrControl(value)) {
+    return { ok: false };
+  }
+  try {
+    const url = new URL(value);
+    if (
+      url.protocol !== 'https:' ||
+      url.hostname === '' ||
+      url.username !== '' ||
+      url.password !== ''
+    ) {
+      return { ok: false };
+    }
+    return { ok: true, value };
+  } catch {
+    return { ok: false };
+  }
 };
 
 const parseOrigin = (raw: string): string | null => {
@@ -163,12 +204,17 @@ export const parseAppConfig = (env: WorkerEnv): AppConfig | ConfigError => {
     problems.push('CONTACT_PHONE');
   }
 
+  const bookingUrl = parseOptionalHttpsUrl(env.BOOKING_URL, MAX_BOOKING_URL_CHARS);
+  if (!bookingUrl.ok) {
+    problems.push('BOOKING_URL');
+  }
+
   const hmacSecret = env.HMAC_SECRET ?? '';
   if (hmacSecret.trim().length < MIN_HMAC_SECRET_CHARS) {
     problems.push('HMAC_SECRET');
   }
 
-  if (problems.length > 0 || transport === null || minSalary === null) {
+  if (problems.length > 0 || transport === null || minSalary === null || !bookingUrl.ok) {
     return new ConfigError({ problems });
   }
 
@@ -179,6 +225,7 @@ export const parseAppConfig = (env: WorkerEnv): AppConfig | ConfigError => {
     turnstileSecretKey: Redacted.make(turnstileSecret),
     minSalaryGbp: Redacted.make(minSalary),
     contactPhone: Redacted.make(contactPhone),
+    bookingUrl: bookingUrl.value === null ? null : Redacted.make(bookingUrl.value),
     hmacSecret: Redacted.make(hmacSecret),
   };
 };

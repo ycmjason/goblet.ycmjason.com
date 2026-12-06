@@ -101,6 +101,7 @@ const renderForRow = (
           senderAlias: config.senderAlias,
           contactEmail: config.ownerEmail,
           contactPhone: Redacted.value(config.contactPhone),
+          bookingUrl: config.bookingUrl === null ? null : Redacted.value(config.bookingUrl),
         }),
       catch: error => String(error),
     });

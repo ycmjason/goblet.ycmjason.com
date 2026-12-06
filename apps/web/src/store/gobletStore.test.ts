@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StateStorage } from 'zustand/middleware';
 import { MISS_LINES } from '../copy';
-import type { AimArc } from '../scene/resolveThrow';
 import {
   createGobletStore,
   DRAFT_STORAGE_KEY,
@@ -25,13 +24,6 @@ const memoryStorage = (): StateStorage & { readonly data: Map<string, string> } 
   };
 };
 
-const arc: AimArc = {
-  start: { x: 0, y: 0 },
-  control: { x: 1, y: -1 },
-  end: { x: 2, y: 0 },
-  locked: false,
-};
-
 describe('gobletStore', () => {
   it('starts with a blank application: nothing pre-filled or pre-selected', () => {
     const { draft } = createGobletStore(memoryStorage(), 1440).getState();
@@ -42,9 +34,9 @@ describe('gobletStore', () => {
     expect(draft.submissionId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('opens on the form on desktop and on the arrival hall on mobile', () => {
-    expect(initialStageFor(1440)).toBe('form');
-    expect(initialStageFor(900)).toBe('form');
+  it('opens on the arrival hall across both desktop and mobile viewports', () => {
+    expect(initialStageFor(1440)).toBe('arrival');
+    expect(initialStageFor(900)).toBe('arrival');
     expect(initialStageFor(375)).toBe('arrival');
     expect(initialStageFor(undefined)).toBe('arrival');
   });
@@ -53,14 +45,17 @@ describe('gobletStore', () => {
     const storage = memoryStorage();
     const store = createGobletStore(storage, 1440);
     store.getState().setField('company', 'Hogwarts School');
+    store.getState().beginFolding();
+    expect(store.getState().stage).toBe('folding');
     store.getState().fold();
+    expect(store.getState().stage).toBe('throw');
     const saved = JSON.parse(storage.data.get(DRAFT_STORAGE_KEY) ?? '{}');
     expect(saved.state).toEqual({ draft: store.getState().draft, submissionAttempted: false });
     expect(saved.state.stage).toBeUndefined();
 
     const restored = createGobletStore(storage, 1440);
     expect(restored.getState().draft.company).toBe('Hogwarts School');
-    expect(restored.getState().stage).toBe('form');
+    expect(restored.getState().stage).toBe('arrival');
   });
 
   it('ignores a corrupt saved draft', () => {
@@ -78,16 +73,58 @@ describe('gobletStore', () => {
     expect(store.getState().draft.role).toBe('Dark lord');
   });
 
-  it('tracks misses and clears them on a successful submission', () => {
+  it('tracks unbounded misses without forcing mercy and clears them on success', () => {
     const store = createGobletStore(memoryStorage(), 1440);
-    store.getState().recordMiss({ index: 2, line: MISS_LINES[2] }, arc);
-    store.getState().recordMiss({ index: 4, line: MISS_LINES[4] }, arc);
-    expect(store.getState().missCount).toBe(2);
-    expect(store.getState().lastMissIndex).toBe(4);
+    for (let i = 0; i < 10; i += 1) {
+      const index = i % MISS_LINES.length;
+      store.getState().recordMiss({ index, line: MISS_LINES[index] ?? MISS_LINES[0] });
+    }
+    expect(store.getState().missCount).toBe(10);
+    expect(store.getState().lastMissIndex).toBe(3);
+    expect(store.getState().stage).toBe('arrival');
     store.getState().submitSucceeded('head@hogwarts.example');
     expect(store.getState().stage).toBe('receipt');
     expect(store.getState().missCount).toBe(0);
     expect(store.getState().receiptEmail).toBe('head@hogwarts.example');
+  });
+
+  it('runs practice mode ephemerally without touching any saved draft or submissionId', () => {
+    const storage = memoryStorage();
+    const store = createGobletStore(storage, 1440);
+    store.getState().setField('company', 'Hogwarts School');
+    store.getState().setField('role', 'Potions master');
+    const savedId = store.getState().draft.submissionId;
+
+    store.getState().startPractice();
+    expect(store.getState().practice).toBe(true);
+    expect(store.getState().stage).toBe('throw');
+    expect(store.getState().draft.company).toBe('Hogwarts School');
+    expect(store.getState().draft.submissionId).toBe(savedId);
+
+    store.getState().recordPracticeHit('Clean drop. Nothing sent.');
+    store.getState().recordPracticeHit('Dead centre. Still no job attached.');
+    expect(store.getState().practiceHits).toBe(2);
+    expect(store.getState().practiceStreak).toBe(2);
+
+    store.getState().recordMiss({ index: 0, line: MISS_LINES[0] });
+    expect(store.getState().practiceHits).toBe(2);
+    expect(store.getState().practiceStreak).toBe(0);
+    expect(store.getState().lastPracticeLine).toBeUndefined();
+
+    const persisted = JSON.parse(storage.data.get(DRAFT_STORAGE_KEY) ?? '{}');
+    expect(persisted.state.practice).toBeUndefined();
+    expect(persisted.state.draft.submissionId).toBe(savedId);
+
+    store.getState().fold();
+    expect(store.getState().practice).toBe(false);
+    expect(store.getState().practiceHits).toBe(0);
+
+    store.getState().startPractice();
+    store.getState().exitPractice('form');
+    expect(store.getState().practice).toBe(false);
+    expect(store.getState().stage).toBe('form');
+    expect(store.getState().draft.role).toBe('Potions master');
+    expect(store.getState().draft.submissionId).toBe(savedId);
   });
 
   it('keeps the draft when a submission fails', () => {

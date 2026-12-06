@@ -2,9 +2,10 @@
  * Branded 600px HTML + exact plaintext email templates (variants `#1`–`#6b`).
  *
  * Copy is verbatim from the final copy reference. Applicant emails never echo company, tech
- * stack, pitch, salary, or any threshold; their subjects are fixed ASCII. Contact details appear
- * only in `#5`. Owner emails (`#4a–c`) carry an ASCII-sanitised role/company and `[#shortId]` in
- * the subject so Gmail never threads distinct applications together.
+ * stack, pitch, salary, or any threshold; their subjects start with `OWL_PREFIX` (`🦉 `) followed
+ * by fixed 7-bit ASCII. Contact details appear only in `#5`. Owner emails (`#4a–c`) carry
+ * `OWL_PREFIX`, an ASCII-sanitised role/company, and `[#shortId]` in the subject so Gmail never
+ * threads distinct applications together. HTML `<title>` and all email bodies stay emoji-free.
  */
 import { ARRANGEMENT_LABELS, sanitizeAsciiForSubject } from '@goblet/api';
 import {
@@ -12,7 +13,8 @@ import {
   escapeHtmlMultiline,
   formatLondonDate,
   formatSalaryDigits,
-  toAsciiSubject,
+  OWL_PREFIX,
+  withOwlPrefix,
 } from './format';
 import type { OutgoingEmail } from './mail';
 import type { ApplicationRecord } from './model';
@@ -26,10 +28,18 @@ export interface RenderedEmail extends OutgoingEmail {
 export const SITE_HOST = 'goblet.ycmjason.com';
 export const SITE_URL = 'https://goblet.ycmjason.com/';
 
-export const APPLICANT_SUBJECTS = {
+export { OWL_PREFIX };
+
+const APPLICANT_TITLES = {
   underReview: 'Your application to Jason Yu - under review',
   update: 'Update on your application to Jason Yu',
   selected: 'Your application to Jason Yu - selected',
+} as const;
+
+export const APPLICANT_SUBJECTS = {
+  underReview: withOwlPrefix(APPLICANT_TITLES.underReview),
+  update: withOwlPrefix(APPLICANT_TITLES.update),
+  selected: withOwlPrefix(APPLICANT_TITLES.selected),
 } as const;
 
 /** Exact `#6b` paragraphs — also shown in the reject page's `Preview standard message`. */
@@ -219,7 +229,7 @@ const renderUnderReview = (app: ApplicationRecord, ctx: ApplicantEmailContext): 
       : `We are pleased to confirm receipt of your recent application to Jason for the role ${roleText(role)}, placed into the Goblet on ${submitted}.`;
 
   const html = frame({
-    title: APPLICANT_SUBJECTS.underReview,
+    title: APPLICANT_TITLES.underReview,
     preheader: 'Thank you for your interest. Your application has been placed on file.',
     stamp: 'UNDER REVIEW',
     date: submitted,
@@ -270,7 +280,7 @@ const renderFictional = (app: ApplicationRecord, ctx: ApplicantEmailContext): Re
       : `Thank you for submitting your recent application to Jason for the role ${roleText(role)}, received on ${submitted}.`;
 
   const html = frame({
-    title: APPLICANT_SUBJECTS.update,
+    title: APPLICANT_TITLES.update,
     preheader: 'Thank you for your time. Unfortunately, we will not be proceeding.',
     stamp: 'NOT SELECTED',
     date: submitted,
@@ -374,7 +384,7 @@ const renderCriteriaRejection = (
     'A copy of your application has still been logged for Jason’s records, though no further review is scheduled. We wish you every luck in finding the right candidate.';
 
   const html = frame({
-    title: APPLICANT_SUBJECTS.update,
+    title: APPLICANT_TITLES.update,
     preheader:
       'Thank you for applying. We have included the criteria your application did not meet.',
     stamp: 'NOT SELECTED',
@@ -457,7 +467,7 @@ export const buildOwnerSubject = (
   } else {
     middle = 'New submission';
   }
-  return toAsciiSubject(`${prefix} ${middle} [#${idAscii}]`);
+  return withOwlPrefix(`${prefix} ${middle} [#${idAscii}]`);
 };
 
 const shortReason = (app: ApplicationRecord): string => {
@@ -641,6 +651,8 @@ export interface DecisionEmailContext {
   readonly contactEmail: string;
   /** Runtime secret — appears ONLY in `#5`. */
   readonly contactPhone: string;
+  /** Optional runtime secret — appears ONLY in `#5`. */
+  readonly bookingUrl?: string | null;
 }
 
 const renderSelected = (
@@ -660,32 +672,41 @@ const renderSelected = (
       : `Following careful review of your application to Jason for the role ${roleText(role)}, submitted on ${submitted}, we are pleased to let you know that your candidacy has progressed to the next stage: an actual conversation.`;
 
   const contactEmail = escapeHtml(ctx.contactEmail);
+  const bookingUrl = (ctx.bookingUrl ?? '').trim();
+  const hasBooking = bookingUrl !== '';
+  const bookingRow = hasBooking
+    ? `\n      <tr><td width="90" style="padding:4px 0;">${label('Book')}</td><td style="padding:4px 0;font-family:${F};font-size:18px;color:${C.ink};"><a href="${escapeHtml(bookingUrl)}" style="color:${C.wet};text-decoration:underline;">Book a time with Jason</a></td></tr>`
+    : '';
+  const privacyLine = hasBooking
+    ? 'You may reach Jason directly using the details below. Please keep the phone number and booking link private.'
+    : 'You may reach Jason directly using the details below. Please keep the phone number private.';
+  const closingLine = hasBooking
+    ? 'Book a time directly using the link above, or reply to this email with a few times that work for you and any extra context on the role.'
+    : 'Send a short email with a few times that work for you and any extra context on the role.';
+  const contactText = hasBooking
+    ? `  Email: ${ctx.contactEmail}\n  Phone: ${ctx.contactPhone}\n  Book: ${bookingUrl}`
+    : `  Email: ${ctx.contactEmail}\n  Phone: ${ctx.contactPhone}`;
   const contactBox = `
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 22px;"><tr><td bgcolor="${C.page}" style="border:1px solid ${C.giltDeep};padding:4px;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${C.page}" style="border:1px solid #cdbf9f;padding:18px 22px;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
       <tr><td width="90" style="padding:4px 0;">${label('Email')}</td><td style="padding:4px 0;font-family:${F};font-size:18px;color:${C.ink};"><a href="mailto:${contactEmail}" style="color:${C.wet};">${contactEmail}</a></td></tr>
-      <tr><td width="90" style="padding:4px 0;">${label('Phone')}</td><td style="padding:4px 0;font-family:${F};font-size:18px;color:${C.ink};letter-spacing:.5px;">${escapeHtml(ctx.contactPhone)}</td></tr>
+      <tr><td width="90" style="padding:4px 0;">${label('Phone')}</td><td style="padding:4px 0;font-family:${F};font-size:18px;color:${C.ink};letter-spacing:.5px;">${escapeHtml(ctx.contactPhone)}</td></tr>${bookingRow}
     </table>
   </td></tr></table>
 </td></tr></table>`;
 
   const html = frame({
-    title: APPLICANT_SUBJECTS.selected,
+    title: APPLICANT_TITLES.selected,
     preheader: 'The Goblet has chosen your application. Direct contact details inside.',
     stamp: 'SELECTED',
     date: decided,
     heading: 'Congratulations. The Goblet has chosen your application.',
     body: [
       p(openingHtml),
-      p(
-        'You may reach Jason directly using the details below. Please keep the phone number private.',
-      ),
+      p(privacyLine),
       contactBox,
-      p(
-        'Send a short email with a few times that work for you and any extra context on the role.',
-        'margin-bottom:0;',
-      ),
+      p(closingLine, 'margin-bottom:0;'),
       signoff('Warm regards,', 'Jason Yu', 'The Goblet of Fire'),
     ].join(''),
     footer: `Sent on ${decided} regarding your application of ${submitted} at ${SITE_HOST}. Replies to this email go to ${contactEmail} (${escapeHtml(ctx.senderAlias)} is unmonitored).`,
@@ -695,9 +716,9 @@ const renderSelected = (
     textHeader('SELECTED', decided),
     'Congratulations. The Goblet has chosen your application.',
     openingText,
-    'You may reach Jason directly using the details below. Please keep the phone number private.',
-    `  Email: ${ctx.contactEmail}\n  Phone: ${ctx.contactPhone}`,
-    'Send a short email with a few times that work for you and any extra context on the role.',
+    privacyLine,
+    contactText,
+    closingLine,
     'Warm regards,\nJason Yu\nThe Goblet of Fire',
     `---\nSent on ${decided} regarding your application of ${submitted} at ${SITE_URL}.\nReplies to this email go to ${ctx.contactEmail} (${ctx.senderAlias} is unmonitored).`,
   ]);
@@ -755,7 +776,7 @@ const renderManualRejection = (
       : [standardFirst, standardSecond];
 
   const html = frame({
-    title: APPLICANT_SUBJECTS.update,
+    title: APPLICANT_TITLES.update,
     preheader: 'Thank you for your patience. An update on your recent application.',
     stamp: 'NOT SELECTED',
     date: decided,

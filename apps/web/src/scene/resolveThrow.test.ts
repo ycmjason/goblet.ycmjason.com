@@ -1,25 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { MISS_LINES } from '../copy';
 import {
-  aimFromGesture,
-  computeAimArc,
-  GUARANTEED_HIT_AFTER,
-  isInsideRim,
-  perfectAim,
+  DEFAULT_LAUNCH_POS,
+  extractFlingVelocity,
+  isThrowGesture,
+  perfectThrow,
   pickMissLine,
-  pointOnArc,
-  type RimTarget,
+  RIM_ACCEPT_RADIUS,
+  RIM_GRAZE_RADIUS,
   resolveThrow,
-  rimTolerance,
-  type Vec2,
+  sampleTrajectory,
+  simulateThrow3D,
+  sweetSpotVelocity,
+  WORLD_RIM_Y,
 } from './resolveThrow';
 
-const start: Vec2 = { x: 470, y: 612 };
-const target: RimTarget = { x: 840, y: 346, halfWidth: 84, halfDepth: 60 };
-const perfect = perfectAim(start, target);
-const scaled = (k: number): Vec2 => ({ x: perfect.x * k, y: perfect.y * k });
-
-/** Deterministic PRNG so the parity sweep is reproducible. */
+/** Deterministic PRNG for reproducible sweeps. */
 const mulberry32 = (seed: number) => {
   let state = seed;
   return () => {
@@ -31,69 +27,152 @@ const mulberry32 = (seed: number) => {
   };
 };
 
-describe('resolveThrow', () => {
-  it('lands a dead-centre throw', () => {
-    const outcome = resolveThrow({ start, aim: perfect, target }, 0);
-    expect(outcome.kind).toBe('hit');
-    expect(outcome.arc.end).toEqual({ x: target.x, y: target.y });
-    expect(pointOnArc(outcome.arc, 0)).toEqual(start);
+describe('resolveThrow (honest 3D ballistic physics)', () => {
+  it('lands a calibrated dead-centre toss inside the mouth and plunges down', () => {
+    const result = perfectThrow(DEFAULT_LAUNCH_POS);
+    expect(result.kind).toBe('hit');
+    expect(result.grazed).toBe(false);
+    expect(result.rimPlaneCrossing).toBeDefined();
+    expect(
+      Math.hypot(result.rimPlaneCrossing?.x ?? 99, result.rimPlaneCrossing?.z ?? 99),
+    ).toBeLessThan(0.01);
+    const start = sampleTrajectory(result, 0);
+    expect(start.pos).toEqual(DEFAULT_LAUNCH_POS);
+    expect(start.opacity).toBe(1);
+    const plunged = sampleTrajectory(result, result.totalDuration);
+    expect(plunged.plunged).toBe(true);
+    expect(plunged.pos.y).toBeLessThan(WORLD_RIM_Y);
+    expect(plunged.opacity).toBe(0);
   });
 
-  it('falls short of a weak throw', () => {
-    expect(resolveThrow({ start, aim: scaled(0.45), target }, 0).kind).toBe('miss-short');
+  it('lands a natural medium-firm upward desktop flick inside the rim', () => {
+    const result = resolveThrow({
+      drag: { x: 0, y: -220 },
+      velocity: { x: 0, y: -1.75 },
+      viewportHeight: 900,
+    });
+    expect(result.kind).toBe('hit');
   });
 
-  it('sails over the top of a hard throw', () => {
-    expect(resolveThrow({ start, aim: scaled(1.7), target }, 0).kind).toBe('miss-far');
+  it('falls short on a weak flick', () => {
+    const result = resolveThrow({
+      drag: { x: 0, y: -60 },
+      velocity: { x: 0, y: -0.45 },
+      viewportHeight: 900,
+    });
+    expect(result.kind).toBe('miss-short');
   });
 
-  it('goes wide to the left and right', () => {
-    const left = resolveThrow({ start, aim: { x: perfect.x - 70, y: perfect.y - 40 }, target }, 0);
-    const right = resolveThrow({ start, aim: { x: perfect.x + 70, y: perfect.y + 40 }, target }, 0);
+  it('sails over and behind the flame on a hard fling', () => {
+    const result = resolveThrow({
+      drag: { x: 0, y: -620 },
+      velocity: { x: 0, y: -4.2 },
+      viewportHeight: 900,
+    });
+    expect(result.kind).toBe('miss-far');
+    expect((result.rimPlaneCrossing?.z ?? 0) < -RIM_ACCEPT_RADIUS).toBe(true);
+  });
+
+  it('flies wide left and right matching the swipe angle', () => {
+    const left = resolveThrow({
+      drag: { x: -240, y: -220 },
+      velocity: { x: -1.8, y: -1.7 },
+      viewportHeight: 900,
+    });
+    const right = resolveThrow({
+      drag: { x: 240, y: -220 },
+      velocity: { x: 1.8, y: -1.7 },
+      viewportHeight: 900,
+    });
     expect(left.kind).toBe('miss-left');
     expect(right.kind).toBe('miss-right');
   });
 
-  it('keeps the projected arc endpoint in parity with the hit test', () => {
-    const random = mulberry32(42);
-    for (let i = 0; i < 2_000; i += 1) {
-      const aim = { x: (random() - 0.3) * 320, y: (random() - 0.8) * 260 };
-      const missCount = Math.floor(random() * 5);
-      const arc = computeAimArc(start, aim, target, missCount);
-      const outcome = resolveThrow({ start, aim, target }, missCount);
-      expect(outcome.arc).toEqual(arc);
-      expect(outcome.kind === 'hit').toBe(isInsideRim(arc.end, target, rimTolerance(missCount)));
+  it('ricochets when grazing the rim edge between accept and graze radius', () => {
+    const sweet = sweetSpotVelocity(DEFAULT_LAUNCH_POS);
+    const grazeX = (RIM_ACCEPT_RADIUS + RIM_GRAZE_RADIUS) / 2 / 0.82;
+    const grazed = simulateThrow3D(DEFAULT_LAUNCH_POS, { ...sweet, x: grazeX });
+    expect(grazed.kind).toBe('miss-right');
+    expect(grazed.grazed).toBe(true);
+    expect(grazed.after).toBeDefined();
+    expect((grazed.after?.v0.y ?? 0) > 0).toBe(true);
+    expect((grazed.after?.v0.x ?? 0) > 0).toBe(true);
+  });
+
+  it('never forces a mercy hit or widens the rim across 20 consecutive misses', () => {
+    const weak = { drag: { x: 0, y: -90 }, velocity: { x: 0, y: -0.7 }, viewportHeight: 900 };
+    const wide = { drag: { x: 200, y: -220 }, velocity: { x: 1.5, y: -1.75 }, viewportHeight: 900 };
+    const hard = { drag: { x: 0, y: -500 }, velocity: { x: 0, y: -3.5 }, viewportHeight: 900 };
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      expect(resolveThrow(weak).kind).toBe('miss-short');
+      expect(resolveThrow(wide).kind).toBe('miss-right');
+      expect(resolveThrow(hard).kind).toBe('miss-far');
     }
   });
 
-  it('widens the rim tolerance on consecutive misses', () => {
-    const aim = scaled(0.78);
-    expect(resolveThrow({ start, aim, target }, 0).kind).not.toBe('hit');
-    expect(rimTolerance(2)).toBeGreaterThan(rimTolerance(1));
-    expect(rimTolerance(1)).toBeGreaterThan(rimTolerance(0));
-  });
-
-  it(`guarantees a hit for any forward cast from miss ${GUARANTEED_HIT_AFTER}`, () => {
-    for (const k of [0.25, 0.5, 1.5, 2.1]) {
-      expect(resolveThrow({ start, aim: scaled(k), target }, GUARANTEED_HIT_AFTER).kind).toBe(
-        'hit',
-      );
+  it('matches the fixed rim acceptance radius across a deterministic sweep', () => {
+    const random = mulberry32(99);
+    const sweet = sweetSpotVelocity(DEFAULT_LAUNCH_POS);
+    for (let i = 0; i < 1_000; i += 1) {
+      const v0 = {
+        x: (random() - 0.5) * 6,
+        y: sweet.y * (0.65 + random() * 0.6),
+        z: sweet.z * (0.45 + random() * 1.1),
+      };
+      const outcome = simulateThrow3D(DEFAULT_LAUNCH_POS, v0);
+      const crossing = outcome.rimPlaneCrossing;
+      const dist =
+        crossing === undefined ? Number.POSITIVE_INFINITY : Math.hypot(crossing.x, crossing.z);
+      expect(outcome.kind === 'hit').toBe(dist <= RIM_ACCEPT_RADIUS);
+      expect(outcome.grazed).toBe(dist > RIM_ACCEPT_RADIUS && dist <= RIM_GRAZE_RADIUS);
     }
-    const wild = { x: perfect.x + 90, y: perfect.y + 30 };
-    expect(resolveThrow({ start, aim: wild, target }, GUARANTEED_HIT_AFTER + 2).kind).toBe('hit');
+  });
+});
+
+describe('extractFlingVelocity & fast desktop mouse releases', () => {
+  it('handles a rapid 2-sample flick ending far above the paper (including negative clientY)', () => {
+    const velocity = extractFlingVelocity([
+      { x: 720, y: 760, t: 100 },
+      { x: 728, y: -40, t: 220 },
+    ]);
+    expect(velocity.y).toBeLessThan(-5);
+    expect(isThrowGesture({ x: 8, y: -800 }, velocity)).toBe(true);
+    const outcome = resolveThrow({ drag: { x: 8, y: -800 }, velocity, viewportHeight: 900 });
+    expect(outcome.kind).toBe('miss-far');
   });
 
-  it('still refuses a backwards fling, even after the mercy kicks in', () => {
-    const backwards = scaled(-0.8);
-    expect(resolveThrow({ start, aim: backwards, target }, GUARANTEED_HIT_AFTER).kind).not.toBe(
-      'hit',
-    );
+  it('handles ultra-fast 2-sample flicks under 8ms without zeroing out', () => {
+    const velocity = extractFlingVelocity([
+      { x: 720, y: 760, t: 100 },
+      { x: 720, y: 740, t: 105 },
+    ]);
+    expect(velocity.y).toBe(-4);
+    expect(isThrowGesture({ x: 0, y: -20 }, velocity)).toBe(true);
   });
 
-  it('clamps over-eager flicks', () => {
-    const aim = aimFromGesture({ x: 10, y: -10 }, { x: 40, y: -40 }, start, target);
-    const limit = Math.hypot(perfect.x, perfect.y) * 2.2;
-    expect(Math.hypot(aim.x, aim.y)).toBeLessThanOrEqual(limit + 1e-9);
+  it('preserves flick momentum when the mouse briefly pauses at the exact lift-off frame', () => {
+    const velocity = extractFlingVelocity([
+      { x: 720, y: 760, t: 100 },
+      { x: 720, y: 690, t: 120 },
+      { x: 720, y: 590, t: 145 },
+      { x: 720, y: 590, t: 160 },
+    ]);
+    // Peak segment was -4.0 px/ms, window avg was -2.83 px/ms; blended stays strong upward.
+    expect(velocity.y).toBeLessThan(-3.1);
+  });
+
+  it('decays to zero after an intentional long hold before release', () => {
+    const velocity = extractFlingVelocity([
+      { x: 720, y: 760, t: 100 },
+      { x: 720, y: 600, t: 160 },
+      { x: 720, y: 600, t: 500 },
+    ]);
+    expect(velocity).toEqual({ x: 0, y: 0 });
+  });
+
+  it('ignores tiny taps and strictly downward drags', () => {
+    expect(isThrowGesture({ x: 3, y: -4 }, { x: 0, y: -0.02 })).toBe(false);
+    expect(isThrowGesture({ x: 4, y: 120 }, { x: 0, y: 1.2 })).toBe(false);
   });
 });
 
@@ -102,8 +181,11 @@ describe('pickMissLine', () => {
     const random = mulberry32(7);
     let previous: number | undefined;
     for (let missCount = 1; missCount < 400; missCount += 1) {
-      const aim = { x: (random() - 0.3) * 320, y: (random() - 0.8) * 260 };
-      const outcome = resolveThrow({ start, aim, target }, 0);
+      const outcome = resolveThrow({
+        drag: { x: (random() - 0.5) * 400, y: -random() * 500 },
+        velocity: { x: (random() - 0.5) * 3, y: -random() * 4 },
+        viewportHeight: 900,
+      });
       const picked = pickMissLine(missCount, previous, outcome);
       expect(picked.index).not.toBe(previous);
       expect(picked.line).toBe(MISS_LINES[picked.index]);
@@ -112,15 +194,23 @@ describe('pickMissLine', () => {
   });
 
   it('matches the trajectory where it can', () => {
-    const short = resolveThrow({ start, aim: scaled(0.3), target }, 0);
-    const over = resolveThrow({ start, aim: scaled(2), target }, 0);
+    const short = resolveThrow({
+      drag: { x: 0, y: -50 },
+      velocity: { x: 0, y: -0.4 },
+      viewportHeight: 900,
+    });
+    const over = resolveThrow({
+      drag: { x: 0, y: -600 },
+      velocity: { x: 0, y: -4.5 },
+      viewportHeight: 900,
+    });
+    const sweet = sweetSpotVelocity(DEFAULT_LAUNCH_POS);
+    const graze = simulateThrow3D(DEFAULT_LAUNCH_POS, {
+      ...sweet,
+      x: (RIM_ACCEPT_RADIUS + RIM_GRAZE_RADIUS) / 2 / 0.82,
+    });
     expect(pickMissLine(1, undefined, short).index).toBe(0);
     expect(pickMissLine(1, undefined, over).index).toBe(1);
-  });
-
-  it('rotates through the general lines without an outcome', () => {
-    const first = pickMissLine(1, undefined);
-    const second = pickMissLine(2, first.index);
-    expect(first.index).not.toBe(second.index);
+    expect(pickMissLine(1, undefined, graze).index).toBe(3);
   });
 });

@@ -239,11 +239,19 @@ export const RESEND_BANNER = 'Resend requested — check the updated status belo
 export const overLimitMessage = (over: number): string =>
   `Shorten your note by ${over} ${over === 1 ? 'character' : 'characters'} to stay within 1,000.`;
 
-const acceptForm = (token: string, app: ApplicationRecord | null, error: string | null): string => {
+const acceptForm = (
+  token: string,
+  app: ApplicationRecord | null,
+  error: string | null,
+  hasBookingUrl: boolean,
+): string => {
   const email = app === null ? 'the applicant' : `<b>${escapeHtml(app.applicantEmail)}</b>`;
+  const shared = hasBookingUrl
+    ? 'your direct email address, phone number, and booking link'
+    : 'your direct email address and phone number';
   return `<form method="post" action="${path(token, 'accept')}" aria-labelledby="q">
 <h1 class="q" id="q">Accept this application and send your contact details?</h1>
-<p class="cons">Confirming emails ${email} with your direct email address and phone number. This cannot be undone.</p>
+<p class="cons">Confirming emails ${email} with ${shared}. This cannot be undone.</p>
 ${errorBanner(error)}
 <div class="commit">
 <button class="press press--accept" type="submit">Confirm acceptance &amp; send contact details</button>
@@ -282,12 +290,16 @@ const confirmPage = (
   action: 'accept' | 'reject',
   token: string,
   app: ApplicationRecord | null,
-  options: { readonly note?: string; readonly error?: string | null } = {},
+  options: {
+    readonly note?: string;
+    readonly error?: string | null;
+    readonly hasBookingUrl?: boolean;
+  } = {},
 ): string => {
   const error = options.error ?? null;
   const form =
     action === 'accept'
-      ? acceptForm(token, app, error)
+      ? acceptForm(token, app, error, options.hasBookingUrl === true)
       : rejectForm(token, app, options.note ?? '', error);
   const body =
     app === null
@@ -618,7 +630,12 @@ const handleGetConfirm = (
     if (lookup.application.outcome !== 'pending_review') {
       return yield* renderNotPending(deps.db, token, lookup);
     }
-    return htmlResponse(200, confirmPage(action, token, lookup.application));
+    return htmlResponse(
+      200,
+      confirmPage(action, token, lookup.application, {
+        hasBookingUrl: deps.config?.bookingUrl !== null && deps.config?.bookingUrl !== undefined,
+      }),
+    );
   });
 
 const parseForm = (text: string): URLSearchParams => {
@@ -649,9 +666,13 @@ const handlePostDecision = (
       action === 'reject' ? (form.get('reason') ?? '').replaceAll('\r\n', '\n').trim() : '';
     const failure = action === 'accept' ? ACCEPT_FAILURE : REJECT_FAILURE;
 
+    const hasBookingUrl = deps.config?.bookingUrl !== null && deps.config?.bookingUrl !== undefined;
     const looked = yield* Effect.result(lookupToken(deps.db, token));
     if (looked._tag === 'Failure') {
-      return htmlResponse(503, confirmPage(action, token, null, { note, error: failure }));
+      return htmlResponse(
+        503,
+        confirmPage(action, token, null, { note, error: failure, hasBookingUrl }),
+      );
     }
     const { tokenHash, lookup } = looked.success;
     if (lookup === null) {
@@ -687,7 +708,10 @@ const handlePostDecision = (
     );
     if (committed._tag === 'Failure') {
       yield* Effect.logError('decision commit failed');
-      return htmlResponse(503, confirmPage(action, token, app, { note, error: failure }));
+      return htmlResponse(
+        503,
+        confirmPage(action, token, app, { note, error: failure, hasBookingUrl }),
+      );
     }
     if (committed.success) {
       yield* drainDecision(deps, app.id);

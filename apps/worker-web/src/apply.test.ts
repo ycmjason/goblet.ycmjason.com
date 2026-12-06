@@ -69,9 +69,9 @@ describe('POST /api/apply — uniform receipt', () => {
     expect(calls).toHaveLength(2);
     const [applicant, owner] = sentMails(harness);
     expect(applicant?.to).toBe('sarah@hogwarts.example');
-    expect(applicant?.subject).toBe('Your application to Jason Yu - under review');
+    expect(applicant?.subject).toBe('🦉 Your application to Jason Yu - under review');
     expect(owner?.to).toBe('me@ycmjason.com');
-    expect(owner?.subject).toMatch(/^\[Goblet - Application\] .* \[#[0-9a-f]{6}\]$/);
+    expect(owner?.subject).toMatch(/^🦉 \[Goblet - Application\] .* \[#[0-9a-f]{6}\]$/);
     expect((calls[1]?.atMs ?? 0) - (calls[0]?.atMs ?? 0)).toBeGreaterThanOrEqual(2_000);
     for (const mail of sentMails(harness)) {
       expect(`${mail.html}${mail.text}`).not.toContain(TEST_MIN_SALARY);
@@ -222,6 +222,14 @@ describe('POST /api/apply — guards', () => {
       expect(rows(harness)).toHaveLength(0);
       expect(harness.fetch.turnstileCalls()).toHaveLength(0);
     }
+
+    const badBooking = makeHarness({ BOOKING_URL: 'http://insecure.example/book' });
+    const badRes = await submit(badBooking, applyBody());
+    expect(badRes.status).toBe(503);
+    expect(await badRes.json()).toMatchObject({
+      code: 'ServiceUnavailableError',
+      reason: 'misconfigured',
+    });
   });
 
   it('maps Turnstile failures to 400 TurnstileError with retryable flags', async () => {
@@ -242,21 +250,45 @@ describe('POST /api/apply — guards', () => {
 });
 
 describe('POST /api/apply — D1 quotas', () => {
-  it('shares Gmail dot/+tag aliases: 2 per hour, 3 per 24 hours', async () => {
+  it('shares Gmail dot/+tag aliases: 10 per hour, 30 per 24 hours', async () => {
     const harness = makeHarness();
-    const ok1 = await submit(harness, applyBody({ email: 's.arah+one@gmail.com' }));
-    const ok2 = await submit(harness, applyBody({ email: 'SARAH@googlemail.com' }));
-    const blocked = await submit(harness, applyBody({ email: 'sa.rah+x@gmail.com' }));
-    expect([ok1.status, ok2.status, blocked.status]).toEqual([200, 200, 429]);
+    const aliases = [
+      's.arah+one@gmail.com',
+      'SARAH@googlemail.com',
+      'sa.rah+two@gmail.com',
+      'sar.ah+three@gmail.com',
+      'sara.h@gmail.com',
+    ];
+    for (let i = 0; i < 10; i += 1) {
+      const response = await submit(
+        harness,
+        applyBody({ email: aliases[i % aliases.length] ?? 'sarah@gmail.com' }),
+        { headers: { 'cf-connecting-ip': `203.0.113.${i + 1}` } },
+      );
+      expect(response.status, `hour 0 #${i + 1}`).toBe(200);
+    }
+    const blocked = await submit(harness, applyBody({ email: 'sa.rah+x@gmail.com' }), {
+      headers: { 'cf-connecting-ip': '203.0.113.99' },
+    });
+    expect(blocked.status).toBe(429);
     expect(await blocked.json()).toMatchObject({ code: 'RateLimitedError', scope: 'email' });
 
+    for (let hour = 1; hour <= 2; hour += 1) {
+      harness.clock.advance(HOUR + 1);
+      for (let i = 0; i < 10; i += 1) {
+        const response = await submit(harness, applyBody({ email: 'sarah@gmail.com' }), {
+          headers: { 'cf-connecting-ip': `203.0.113.${hour * 20 + i + 1}` },
+        });
+        expect(response.status, `hour ${hour} #${i + 1}`).toBe(200);
+      }
+    }
     harness.clock.advance(HOUR + 1);
-    expect((await submit(harness, applyBody({ email: 'sarah@gmail.com' }))).status).toBe(200);
-    harness.clock.advance(HOUR + 1);
-    const daily = await submit(harness, applyBody({ email: 'sarah@gmail.com' }));
+    const daily = await submit(harness, applyBody({ email: 'sarah@gmail.com' }), {
+      headers: { 'cf-connecting-ip': '203.0.113.200' },
+    });
     expect(daily.status).toBe(429);
     expect(await daily.json()).toMatchObject({ scope: 'email' });
-    expect(rows(harness)).toHaveLength(3);
+    expect(rows(harness)).toHaveLength(30);
   });
 
   it('caps one IPv6 /64 at 10 applications per hour', async () => {

@@ -2,12 +2,12 @@
 
 Apply to hire Jason Yu at **[goblet.ycmjason.com](https://goblet.ycmjason.com/)** — a reverse job-application sister object to [YCMJason's Diary](https://diary.ycmjason.com/).
 
-Visitors fill out an application on cotton-rag paper, fold it into a sealed packet, and flick it into an animated 3D Goblet of Fire. Every accepted submission shows the same spoiler-free confirmation receipt; outcomes arrive strictly by branded HTML email.
+Visitors arrive at an interactive 3D Goblet of Fire inside a stone chamber, click it to fill out an application on cotton-rag paper, fold it into a quarter-folded sheet of paper, and flick it into the flame. Every accepted submission shows the same spoiler-free confirmation receipt; outcomes arrive strictly by branded HTML email.
 
 ## Architecture
 
 - [`packages/api`](packages/api) (`@goblet/api`) — shared Effect v4 `HttpApi` contract, typed wire errors, email quota canonicalization, and anti-phishing text sanitizers.
-- [`apps/web`](apps/web) (`@goblet/web`) — Vite 8 + React 19 + Tailwind v4 + Motion + Zustand SPA with a lazy-loaded Three.js 3D Goblet, custom GLSL blue-to-gold/crimson flame shader, scripted parabolic throw arc, and reduced-motion static fallback.
+- [`apps/web`](apps/web) (`@goblet/web`) — Vite 8 + React 19 + Tailwind v4 + Motion + Zustand SPA with a lazy-loaded Three.js 3D Great Hall and Goblet, custom GLSL blue-to-gold/crimson flame shader, 3D ballistic paper-toss flight, and reduced-motion static fallback.
 - [`apps/worker-web`](apps/worker-web) (`@goblet/worker-web`) — single Cloudflare Worker serving static assets, `POST /api/apply`, `GET /api/health`, server-rendered single-use `/decide/:token/*` pages, a transactional D1 mail outbox with global pacing lease, and a 1-minute cron sweeper.
 
 ## Local Development
@@ -37,7 +37,7 @@ To verify no committed file or built asset contains your real production thresho
 
 ## Deploying your own
 
-The Worker is configured in [cloudflare.config.ts](apps/worker-web/cloudflare.config.ts) for the `cf` CLI: Worker `ycmjason-goblet-web`, D1 database `ycmjason-goblet-db`, and custom domain `goblet.ycmjason.com` in `production` mode. Change `WORKER_NAME`, `D1_DATABASE_NAME`, `PRODUCTION_DOMAIN`, `SENDER_ALIAS` and `OWNER_EMAIL` there for your own deployment. The five runtime secrets are Cloudflare Worker secrets and are never committed.
+The Worker is configured in [cloudflare.config.ts](apps/worker-web/cloudflare.config.ts) for the `cf` CLI: Worker `ycmjason-goblet-web`, D1 database `ycmjason-goblet-db`, and custom domain `goblet.ycmjason.com` in `production` mode. Change `WORKER_NAME`, `D1_DATABASE_NAME`, `PRODUCTION_DOMAIN`, `SENDER_ALIAS` and `OWNER_EMAIL` there for your own deployment. The runtime secrets (five required, plus optional `BOOKING_URL` for acceptance email `#5`) are Cloudflare Worker secrets and are never committed.
 
 1. Sign in with `pnpm -F @goblet/worker-web exec cf auth login`, or export `CLOUDFLARE_API_TOKEN`. Set `CLOUDFLARE_ACCOUNT_ID` when the login can reach more than one account.
 2. Create the D1 database and apply migrations, passing the returned UUID as `GOBLET_D1_ID`:

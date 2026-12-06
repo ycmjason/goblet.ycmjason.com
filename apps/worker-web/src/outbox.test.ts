@@ -22,6 +22,7 @@ import {
   type Harness,
   makeHarness,
   sentMails,
+  TEST_BOOKING_URL,
   TEST_HMAC_SECRET,
   TEST_MIN_SALARY,
 } from './test-harness';
@@ -93,7 +94,7 @@ describe('drainOutbox', () => {
   });
 
   it('prioritises decision, then applicant, then owner mail', async () => {
-    const harness = makeHarness();
+    const harness = makeHarness({ BOOKING_URL: TEST_BOOKING_URL });
     const app = await insert(harness);
     const token = await deriveDecisionToken(TEST_HMAC_SECRET, app.id);
     await harness.run(
@@ -105,11 +106,15 @@ describe('drainOutbox', () => {
       }),
     );
     await drain(harness);
-    expect(sentMails(harness).map(mail => mail.subject)).toEqual([
-      'Your application to Jason Yu - selected',
-      'Your application to Jason Yu - under review',
-      expect.stringMatching(/^\[Goblet - Application\]/),
+    const mails = sentMails(harness);
+    expect(mails.map(mail => mail.subject)).toEqual([
+      '🦉 Your application to Jason Yu - selected',
+      '🦉 Your application to Jason Yu - under review',
+      expect.stringMatching(/^🦉 \[Goblet - Application\]/),
     ]);
+    expect(mails[0]?.text).toContain(TEST_BOOKING_URL);
+    expect(mails[1]?.text).not.toContain(TEST_BOOKING_URL);
+    expect(mails[2]?.text).not.toContain(TEST_BOOKING_URL);
   });
 
   it('marks 200 sent (with provider id) and a rejected applicant recipient undeliverable', async () => {

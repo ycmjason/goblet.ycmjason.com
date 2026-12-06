@@ -3,11 +3,11 @@
  * or committed public repository files.
  *
  * - Always verifies `apps/web/src` and (when built) `apps/web/dist` never reference
- *   `MIN_SALARY_GBP`, `FORWARDEMAIL_PASSWORD`, `TURNSTILE_SECRET_KEY`, `CONTACT_PHONE`, or
- *   `HMAC_SECRET`.
- * - When `MIN_SALARY_GBP` is supplied in the environment (e.g. from your local secret store),
- *   also scans tracked repository files and `apps/web/dist` for the raw and comma-formatted
- *   integer so the secret value is never committed into this public repository.
+ *   `MIN_SALARY_GBP`, `FORWARDEMAIL_PASSWORD`, `TURNSTILE_SECRET_KEY`, `CONTACT_PHONE`,
+ *   `BOOKING_URL`, or `HMAC_SECRET`.
+ * - When `MIN_SALARY_GBP` or `BOOKING_URL` is supplied in the environment (e.g. from your local
+ *   secret store), also scans tracked repository files and `apps/web/dist` so the secret value is
+ *   never committed into this public repository.
  * - Never hardcodes the secret value inside the script itself.
  */
 import { execFileSync } from 'node:child_process';
@@ -33,6 +33,7 @@ const SERVER_ONLY_IDENTIFIERS = [
   'FORWARDEMAIL_PASSWORD',
   'TURNSTILE_SECRET_KEY',
   'CONTACT_PHONE',
+  'BOOKING_URL',
   'HMAC_SECRET',
 ];
 
@@ -82,14 +83,12 @@ for (const dir of webDirs) {
 }
 
 const rawThreshold = process.env.MIN_SALARY_GBP?.trim();
-let scannedWithSecret = false;
-if (rawThreshold && /^[1-9]\d{3,}$/.test(rawThreshold)) {
-  scannedWithSecret = true;
-  const formatted = Number(rawThreshold).toLocaleString('en-GB');
-  const shortK =
-    Number(rawThreshold) % 1_000 === 0 ? `${Math.floor(Number(rawThreshold) / 1_000)}k` : null;
-  const needles = [rawThreshold, formatted, ...(shortK ? [shortK] : [])];
+const rawBookingUrl = process.env.BOOKING_URL?.trim();
+const hasThreshold = Boolean(rawThreshold && /^[1-9]\d{3,}$/.test(rawThreshold));
+const hasBookingUrl = Boolean(rawBookingUrl && rawBookingUrl.length >= 12);
+const scannedWithSecret = hasThreshold || hasBookingUrl;
 
+if (scannedWithSecret) {
   const tracked = execFileSync('git', ['ls-files', '-z', '--', PROJECT_PATH], {
     cwd: GIT_ROOT,
     encoding: 'utf8',
@@ -100,18 +99,32 @@ if (rawThreshold && /^[1-9]\d{3,}$/.test(rawThreshold)) {
     .map(file => path.join(GIT_ROOT, file));
 
   const distFiles = walkFiles(path.join(REPO_ROOT, 'apps/web/dist'));
+  const thresholdPatterns =
+    hasThreshold && rawThreshold
+      ? (() => {
+          const formatted = Number(rawThreshold).toLocaleString('en-GB');
+          const shortK =
+            Number(rawThreshold) % 1_000 === 0
+              ? `${Math.floor(Number(rawThreshold) / 1_000)}k`
+              : null;
+          return [rawThreshold, formatted, ...(shortK ? [shortK] : [])].map(
+            needle =>
+              new RegExp(`(?<!\\d)${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`, 'i'),
+          );
+        })()
+      : [];
+
   for (const file of new Set([...tracked, ...distFiles])) {
     if (!existsSync(file)) continue;
     const content = readFileSync(file, 'utf8');
-    for (const needle of needles) {
-      const pattern = new RegExp(
-        `(?<!\\d)${needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\d)`,
-        'i',
-      );
+    for (const pattern of thresholdPatterns) {
       if (pattern.test(content)) {
         violations.push(`${path.relative(REPO_ROOT, file)}: matches secret MIN_SALARY_GBP pattern`);
         break;
       }
+    }
+    if (hasBookingUrl && rawBookingUrl && content.includes(rawBookingUrl)) {
+      violations.push(`${path.relative(REPO_ROOT, file)}: contains secret BOOKING_URL value`);
     }
   }
 }

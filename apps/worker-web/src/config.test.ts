@@ -2,7 +2,7 @@ import * as Redacted from 'effect/Redacted';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadPublicConfig, parseAppConfig, type WorkerEnv } from './config';
 import { TestD1 } from './test-d1';
-import { TEST_MIN_SALARY, TEST_PHONE } from './test-harness';
+import { TEST_BOOKING_URL, TEST_MIN_SALARY, TEST_PHONE } from './test-harness';
 
 const baseEnv = (overrides: Partial<WorkerEnv> = {}): WorkerEnv => ({
   GOBLET_DB: new TestD1().asD1(),
@@ -91,5 +91,41 @@ describe('parseAppConfig', () => {
     expect(parseAppConfig(baseEnv({ EMAIL_TRANSPORT: 'carrier-pigeon' }))).toBeInstanceOf(
       ConfigError,
     );
+  });
+
+  it('treats BOOKING_URL as optional and validates non-empty values as strict https URLs', () => {
+    for (const empty of [undefined, '', '   ']) {
+      const cfg = parseAppConfig(baseEnv({ BOOKING_URL: empty }));
+      if (cfg instanceof ConfigError) {
+        throw new Error(`expected valid config for BOOKING_URL=${JSON.stringify(empty)}`);
+      }
+      expect(cfg.bookingUrl).toBeNull();
+    }
+
+    const withBooking = parseAppConfig(baseEnv({ BOOKING_URL: `  ${TEST_BOOKING_URL}?slot=30  ` }));
+    if (withBooking instanceof ConfigError) {
+      throw new Error('expected valid config with BOOKING_URL');
+    }
+    if (withBooking.bookingUrl === null) {
+      throw new Error('expected non-null bookingUrl');
+    }
+    expect(Redacted.value(withBooking.bookingUrl)).toBe(`${TEST_BOOKING_URL}?slot=30`);
+    expect(String(withBooking.bookingUrl)).not.toContain('calendar.example');
+    expect(JSON.stringify(withBooking)).not.toContain('calendar.example');
+
+    for (const bad of [
+      'http://calendar.example/book/jason',
+      'https://user:pass@calendar.example/book/jason',
+      'javascript:alert(1)',
+      'not-a-url',
+      'https://calendar.example/book jason',
+      'https://calendar.example/book\njason',
+      'https://calendar.example/book\u0000jason',
+      `https://calendar.example/${'a'.repeat(500)}`,
+    ]) {
+      const result = parseAppConfig(baseEnv({ BOOKING_URL: bad }));
+      expect(result, bad).toBeInstanceOf(ConfigError);
+      expect((result as ConfigError).problems, bad).toEqual(['BOOKING_URL']);
+    }
   });
 });

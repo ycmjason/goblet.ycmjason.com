@@ -6,6 +6,8 @@ type Props = {
   readonly warm: boolean;
   readonly width: number;
   readonly height: number;
+  /** When true (WebGL 3D chamber active), suppress flat 2D arches/walls/floor strips. */
+  readonly minimal?: boolean;
 };
 
 /** One pointed Gothic window, barely lit, in sketch units around the rim centre. */
@@ -33,12 +35,36 @@ const Arch = ({
 };
 
 /**
- * The unlit Great Hall behind the transparent canvas: ashlar courses, faint pointed arches, a cold
- * firelight bounce on the air and the flags, and a vignette. Warms to amber-crimson while the
- * flame has an application.
+ * The unlit Great Hall backdrop. When the live 3D WebGL stone chamber is active (`minimal`), this
+ * provides only the deep base gradient and soft outer vignette so orbiting moves a genuine 3D room.
+ * For the static SVG fallback / reduced-motion view, it draws the ashlar courses and pointed arches.
  */
-export const HallBackdrop = ({ layout, warm, width, height }: Props) => {
+export const HallBackdrop = ({ layout, warm, width, height, minimal = false }: Props) => {
   const { rimX, rimY, scale: s } = layout;
+
+  if (minimal) {
+    return (
+      <>
+        <div
+          className="hall-stage"
+          aria-hidden="true"
+          style={{
+            zIndex: 0,
+            background: 'linear-gradient(180deg, #0b0e16 0%, #07080c 70%, #050609 100%)',
+          }}
+        />
+        <div
+          className="hall-stage"
+          aria-hidden="true"
+          style={{
+            zIndex: 2,
+            background: `radial-gradient(ellipse at ${rimX}px ${rimY}px, transparent 42%, rgba(3,4,7,0.62) 100%)`,
+          }}
+        />
+      </>
+    );
+  }
+
   const floorY = rimY + 582 * s;
   const glide: CSSProperties = { transition: 'transform 900ms cubic-bezier(.22,.7,.2,1)' };
   const anchor: CSSProperties = { ...glide, transform: `translate(${rimX}px, ${rimY}px)` };
