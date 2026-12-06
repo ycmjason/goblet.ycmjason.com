@@ -4,28 +4,30 @@ import { useTurnstile } from '../hooks/useTurnstile';
 import { cancelSubmission } from '../lib/submission';
 import { turnstile } from '../lib/turnstile';
 import { registerSlot } from '../lib/turnstileSlots';
-import { useGoblet } from '../store/gobletStore';
 import { Deckle } from './Deckle';
-
-const NEEDS_HUMAN = new Set(['interactive', 'expired', 'error']);
 
 /**
  * A calm cotton-rag card over the flaring Goblet, shown only when Cloudflare asks for a human
  * check while an application is waiting to be recorded. The draft is never at risk.
  */
-export const HumanCheckOverlay = () => {
-  const stage = useGoblet(state => state.stage);
+export const HumanCheckOverlay = ({ open }: { readonly open: boolean }) => {
   const { status } = useTurnstile();
-  const wasOpen = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const open =
-    stage === 'burning' && (NEEDS_HUMAN.has(status) || (wasOpen.current && status !== 'ready'));
   useEffect(() => {
-    if (open && !wasOpen.current) {
-      headingRef.current?.focus();
+    if (!open) {
+      return;
     }
-    wasOpen.current = open;
+    headingRef.current?.focus();
+    // Escape returns to aiming, even though the flame is still holding the application.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelSubmission('throw');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [open]);
 
   if (!open) {
@@ -50,11 +52,10 @@ export const HumanCheckOverlay = () => {
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(4,5,9,0.55)] p-4"
       role="dialog"
-      aria-modal="true"
       aria-labelledby="human-check-heading"
     >
       <div className="paper-shadow w-full max-w-[420px]">
-        <Deckle seed={57} amp={1.6} className="px-7 pt-7 pb-6 text-center">
+        <Deckle seed={57} amp={1.6} className="px-5 pt-7 pb-6 text-center min-[480px]:px-7">
           <div className="stamp">{HUMAN_CHECK.stamp}</div>
           <h2
             id="human-check-heading"
@@ -66,7 +67,11 @@ export const HumanCheckOverlay = () => {
           </h2>
           <p className="m-0 text-left text-[16px] leading-[1.5]">{HUMAN_CHECK.body}</p>
           <div className="mt-5 flex justify-center">
-            <div ref={element => registerSlot('overlay', element)} className="turnstile-slot" />
+            <div
+              ref={element => registerSlot('overlay', element)}
+              className="turnstile-slot"
+              data-size={turnstile.size}
+            />
           </div>
           {message === undefined ? null : (
             <p className="field-help mt-3 text-center" role="status">

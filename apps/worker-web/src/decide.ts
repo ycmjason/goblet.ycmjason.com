@@ -233,7 +233,7 @@ export const REJECT_FAILURE =
   'The rejection could not be recorded right now. No decision was saved and your note is still here — try confirming again.';
 export const RESEND_FAILURE =
   'The resend request could not be completed right now. Try again in a moment.';
-export const LOAD_FAILURE = 'This page could not be loaded right now. Try again in a moment.';
+export const LOAD_FAILURE = 'No decision was changed. Try again in a moment.';
 export const RESEND_BANNER = 'Resend requested — check the updated status below.';
 
 export const overLimitMessage = (over: number): string =>
@@ -360,6 +360,18 @@ const forbiddenPage = (): Response =>
     }),
   );
 
+const unreadablePage = (): Response =>
+  htmlResponse(
+    400,
+    simpleStatusPage({
+      title: TITLE_UNAVAILABLE,
+      stamp: 'Not recorded',
+      tone: 'warn',
+      heading: 'This request could not be read.',
+      bodyHtml: 'No decision was saved. Go back and try confirming again.',
+    }),
+  );
+
 const tooLargePage = (): Response =>
   htmlResponse(
     413,
@@ -379,7 +391,7 @@ const loadFailurePage = (): Response =>
       title: TITLE_UNAVAILABLE,
       stamp: 'Unavailable',
       tone: 'muted',
-      heading: 'Please try again shortly.',
+      heading: 'This page could not be loaded.',
       bodyHtml: escapeHtml(LOAD_FAILURE),
     }),
   );
@@ -522,9 +534,9 @@ const alreadyDecidedView = (app: ApplicationRecord): string => {
 const isDecided = (app: ApplicationRecord): boolean =>
   app.outcome === 'accepted' || app.outcome === 'rejected';
 
-const isExpiredPending = (app: ApplicationRecord, nowMs: number): boolean =>
-  app.outcome === 'pending_review' &&
-  (app.decisionTokenExpiresAtMs === null || app.decisionTokenExpiresAtMs <= nowMs);
+/** Links die 90 days after receipt for every view — pending or decided — and for resends. */
+const isExpired = (app: ApplicationRecord, nowMs: number): boolean =>
+  app.decisionTokenExpiresAtMs === null || app.decisionTokenExpiresAtMs <= nowMs;
 
 const freshNonce = (db: D1Database, app: ApplicationRecord): Effect.Effect<string, DbError> =>
   Effect.gen(function* () {
@@ -600,11 +612,11 @@ const handleGetConfirm = (
       return invalidPage();
     }
     const nowMs = yield* Clock.currentTimeMillis;
+    if (isExpired(lookup.application, nowMs)) {
+      return expiredPage();
+    }
     if (lookup.application.outcome !== 'pending_review') {
       return yield* renderNotPending(deps.db, token, lookup);
-    }
-    if (isExpiredPending(lookup.application, nowMs)) {
-      return expiredPage();
     }
     return htmlResponse(200, confirmPage(action, token, lookup.application));
   });
@@ -628,6 +640,10 @@ const handlePostDecision = (
     if (body._tag === 'TooLarge') {
       return tooLargePage();
     }
+    if (body._tag === 'Unreadable' && action === 'reject') {
+      // Never turn an unreadable note into a committed blank rejection.
+      return unreadablePage();
+    }
     const form = parseForm(body._tag === 'Ok' ? body.text : '');
     const note =
       action === 'reject' ? (form.get('reason') ?? '').replaceAll('\r\n', '\n').trim() : '';
@@ -643,11 +659,11 @@ const handlePostDecision = (
     }
     const app = lookup.application;
     const nowMs = yield* Clock.currentTimeMillis;
+    if (isExpired(app, nowMs)) {
+      return expiredPage();
+    }
     if (app.outcome !== 'pending_review') {
       return redirect(path(token, 'status'));
-    }
-    if (isExpiredPending(app, nowMs)) {
-      return expiredPage();
     }
 
     const noteLength = [...note].length;
@@ -691,8 +707,11 @@ const handleGetStatus = (
     }
     const app = lookup.application;
     const nowMs = yield* Clock.currentTimeMillis;
+    if (isExpired(app, nowMs)) {
+      return expiredPage();
+    }
     if (app.outcome === 'pending_review') {
-      return isExpiredPending(app, nowMs) ? expiredPage() : redirect(path(token, 'accept'));
+      return redirect(path(token, 'accept'));
     }
     if (!isDecided(app)) {
       return htmlResponse(200, alreadyDecidedView(app));
@@ -720,10 +739,13 @@ const handlePostResend = (
           return invalidPage();
         }
         const app = lookup.application;
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (isExpired(app, nowMs)) {
+          return expiredPage();
+        }
         if (!isDecided(app) || nonce === '') {
           return redirect(path(token, 'status'));
         }
-        const nowMs = yield* Clock.currentTimeMillis;
         const nonceHash = yield* Effect.promise(() => sha256Hex(nonce));
         const consumed = yield* consumeResendAndRequeueAtomic(deps.db, {
           applicationId: app.id,

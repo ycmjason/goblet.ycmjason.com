@@ -70,7 +70,7 @@ const textError = (
 export const salaryError = (raw: string): string | undefined => {
   const cleaned = raw
     .trim()
-    .replace(/^£\s*/, '')
+    .replaceAll('£', '')
     .replaceAll(/[\s,_]/g, '');
   if (cleaned.length === 0) {
     return ERRORS.salaryEmpty;
@@ -78,18 +78,20 @@ export const salaryError = (raw: string): string | undefined => {
   if (parseSalaryInput(raw) !== null) {
     return undefined;
   }
-  if (/^-\s*£?\d/.test(raw.trim()) || /^£?-\d/.test(cleaned)) {
+  const numeric = /^(-?)(\d+(?:\.\d+)?)([kK]?)$/.exec(cleaned);
+  if (numeric === null) {
+    return ERRORS.salaryNotNumber;
+  }
+  const [, sign = '', digits = '', thousands = ''] = numeric;
+  const value = Number(digits) * (thousands === '' ? 1 : 1_000) * (sign === '-' ? -1 : 1);
+  if (value <= 0) {
     return ERRORS.salaryNegative;
   }
-  if (/^\d+\.\d+$/.test(cleaned)) {
+  if (thousands === '' && digits.includes('.')) {
     return ERRORS.salaryDecimals;
   }
-  const numeric = /^(\d+(?:\.\d{1,3})?)([kK]?)$/.exec(cleaned);
-  if (numeric !== null) {
-    const value = Number(numeric[1]) * (numeric[2] === '' ? 1 : 1_000);
-    if (value > MAX_SALARY_GBP) {
-      return ERRORS.salaryTooLarge(formatGbp(MAX_SALARY_GBP));
-    }
+  if (value > MAX_SALARY_GBP) {
+    return ERRORS.salaryTooLarge(formatGbp(MAX_SALARY_GBP));
   }
   return ERRORS.salaryNotNumber;
 };

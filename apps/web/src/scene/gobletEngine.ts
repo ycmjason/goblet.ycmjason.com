@@ -37,12 +37,12 @@ import {
   ShaderMaterial,
   SphereGeometry,
   SRGBColorSpace,
-  type Texture,
   TextureLoader,
   TorusGeometry,
   Vector2,
   Vector3,
   WebGLRenderer,
+  type WebGLRenderTarget,
 } from 'three';
 import goldUrl from '../assets/gold.webp';
 import type { CreateGobletEngine, EngineMode, GobletEngine } from './engineTypes';
@@ -163,7 +163,8 @@ const buildFlutedDrum = (radius: number, height: number, flutes: number): Cylind
 
 type Disposable = { dispose: () => void };
 
-const createEnvironment = (renderer: WebGLRenderer): Texture => {
+/** Builds a dim PMREM environment; the caller owns (and must dispose) the render target. */
+const createEnvironment = (renderer: WebGLRenderer): WebGLRenderTarget => {
   const scene = new Scene();
   const dome = new Mesh(
     new SphereGeometry(10, 32, 16),
@@ -204,7 +205,7 @@ const createEnvironment = (renderer: WebGLRenderer): Texture => {
     mesh.geometry.dispose();
     (mesh.material as Material).dispose();
   }
-  return target.texture;
+  return target;
 };
 
 const FLAKE_LEVEL: Readonly<Record<EngineMode, number>> = {
@@ -247,8 +248,9 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   };
 
   const scene = new Scene();
+  // Disposing the PMREM render target frees its texture, framebuffer, and renderbuffer.
   const environment = track(createEnvironment(renderer));
-  scene.environment = environment;
+  scene.environment = environment.texture;
 
   const camera = new PerspectiveCamera(FOV, options.width / options.height, 0.1, 200);
 

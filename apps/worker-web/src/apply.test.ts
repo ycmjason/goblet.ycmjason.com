@@ -78,15 +78,75 @@ describe('POST /api/apply — uniform receipt', () => {
     }
   });
 
-  it('is idempotent per submissionId without leaking the original email or touching quota', async () => {
+  it('replays an identical submissionId idempotently without touching quota or mail', async () => {
     const harness = makeHarness();
     const body = applyBody({ email: 'victim@example.com' });
     await submit(harness, body);
-    const replay = await submit(harness, { ...body, email: 'attacker@example.com' });
+    const replay = await submit(harness, { ...body, email: '  Victim+x@example.com ' });
     expect(replay.status).toBe(200);
-    expect(await replay.json()).toEqual({ received: true, email: 'attacker@example.com' });
+    expect(await replay.json()).toEqual({ received: true, email: 'victim@example.com' });
     expect(rows(harness)).toHaveLength(1);
     expect(harness.fetch.mailCalls()).toHaveLength(2);
+  });
+
+  it.each([
+    ['email', { email: 'attacker@example.com' }],
+    ['pitch', { pitch: 'An edited pitch.' }],
+    ['salary', { salaryGbp: 999_999 }],
+    ['real job', { isRealJob: false }],
+    ['tech stack', { techStack: undefined }],
+  ])('refuses a reused submissionId with an edited %s (400, no leak)', async (_label, edit) => {
+    const harness = makeHarness();
+    const body = applyBody({ email: 'victim@example.com' });
+    await submit(harness, body);
+    const edited = await submit(harness, { ...body, ...edit });
+    expect(edited.status).toBe(400);
+    const text = await edited.text();
+    expect(JSON.parse(text)).toEqual({
+      code: 'InvalidRequestError',
+      field: 'submissionId',
+      message:
+        'This application draft has changed since it was sent. Fold and throw again to submit the updated version.',
+    });
+    expect(text).not.toContain('victim');
+    expect(rows(harness)).toHaveLength(1);
+    expect(harness.fetch.mailCalls()).toHaveLength(2);
+  });
+
+  it('applies the same check when a concurrent insert wins the UNIQUE(submission_id) race', async () => {
+    for (const [label, replayEmail, expectedStatus] of [
+      ['identical', 'racer@example.com', 200],
+      ['edited', 'someone-else@example.com', 400],
+    ] as const) {
+      const harness = makeHarness();
+      const body = applyBody({ email: replayEmail });
+      let raced = false;
+      harness.db.beforeExecute = sql => {
+        if (!raced && sql === 'BEGIN IMMEDIATE') {
+          raced = true;
+          harness.db.run(
+            `INSERT INTO applications (id, short_id, submission_id, created_at_ms, applicant_email,
+              applicant_email_canonical, company, role, salary_gbp, arrangement, tech_stack, pitch,
+              is_real_job, outcome)
+            VALUES ('race-1', 'race01', ?, ?, 'racer@example.com', 'racer@example.com', ?, ?, ?, ?, ?, ?, 1, 'pending_review')`,
+            body.submissionId,
+            harness.clock.now,
+            body.company,
+            body.role,
+            body.salaryGbp,
+            body.arrangement,
+            body.techStack ?? '',
+            body.pitch,
+          );
+        }
+      };
+      const response = await submit(harness, body);
+      expect(response.status, label).toBe(expectedStatus);
+      expect(rows(harness), label).toHaveLength(1);
+      if (expectedStatus === 200) {
+        expect(await response.json()).toEqual({ received: true, email: 'racer@example.com' });
+      }
+    }
   });
 });
 
@@ -250,18 +310,42 @@ describe('other routes', () => {
     expect(await spa.text()).toBe('spa');
   });
 
-  it('exposes /api/__dev/emails only in console transport', async () => {
-    const live = makeHarness();
-    const hidden = await callWorker(live, new Request(`${TEST_ORIGIN}/api/__dev/emails`));
-    expect(hidden.status).toBe(404);
+  const devEnv = {
+    EMAIL_TRANSPORT: 'console',
+    DEV_EMAIL_PREVIEW_ENABLED: 'true',
+    FORWARDEMAIL_PASSWORD: undefined,
+  } as const;
 
-    const dev = makeHarness({ EMAIL_TRANSPORT: 'console', FORWARDEMAIL_PASSWORD: undefined });
+  it('exposes /api/__dev/emails only with console transport + dev binding + loopback host', async () => {
+    const dev = makeHarness(devEnv);
     await submit(dev, applyBody());
     expect(dev.fetch.mailCalls()).toHaveLength(0);
-    const preview = await callWorker(dev, new Request(`${TEST_ORIGIN}/api/__dev/emails`));
-    expect(preview.status).toBe(200);
-    const { emails } = (await preview.json()) as { emails: { to: string; subject: string }[] };
-    expect(emails.map(email => email.to)).toEqual(['me@ycmjason.com', 'sarah@hogwarts.example']);
+    for (const origin of ['http://127.0.0.1:8788', 'http://localhost:8788', 'http://[::1]:8788']) {
+      const preview = await callWorker(dev, new Request(`${origin}/api/__dev/emails`));
+      expect(preview.status, origin).toBe(200);
+      const { emails } = (await preview.json()) as { emails: { to: string }[] };
+      expect(emails.map(email => email.to)).toEqual(['me@ycmjason.com', 'sarah@hogwarts.example']);
+    }
+  });
+
+  it.each([
+    ['public host', devEnv, TEST_ORIGIN],
+    [
+      'forwardemail transport',
+      { ...devEnv, EMAIL_TRANSPORT: 'forwardemail' },
+      'http://127.0.0.1:8788',
+    ],
+    [
+      'missing dev binding',
+      { ...devEnv, DEV_EMAIL_PREVIEW_ENABLED: undefined },
+      'http://127.0.0.1:8788',
+    ],
+    ['dev binding false', { ...devEnv, DEV_EMAIL_PREVIEW_ENABLED: 'false' }, 'http://localhost'],
+  ])('hides /api/__dev/emails (404) with %s', async (_label, env, origin) => {
+    const harness = makeHarness(env);
+    const response = await callWorker(harness, new Request(`${origin}/api/__dev/emails`));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({ code: 'NotFound' });
   });
 });
 

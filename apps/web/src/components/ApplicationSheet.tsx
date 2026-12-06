@@ -7,6 +7,7 @@ import {
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from 'react';
 import { ERRORS, FORM, HALL, pitchMilestone, SUBMIT_ERRORS } from '../copy';
 import { useTurnstile } from '../hooks/useTurnstile';
+import { turnstile } from '../lib/turnstile';
 import { registerSlot } from '../lib/turnstileSlots';
 import {
   countChars,
@@ -418,7 +419,11 @@ export const ApplicationSheet = ({ isDesktop }: Props) => {
           </p>
         ) : null}
         {showSlot ? (
-          <div ref={element => registerSlot('form', element)} className="turnstile-slot" />
+          <div
+            ref={element => registerSlot('form', element)}
+            className="turnstile-slot"
+            data-size={turnstile.size}
+          />
         ) : null}
         <button type="submit" className={`press ${isDesktop ? '' : 'w-full'}`}>
           <svg width="18" height="16" viewBox="0 0 18 16" aria-hidden="true">

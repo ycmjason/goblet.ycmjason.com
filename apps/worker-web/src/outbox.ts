@@ -14,6 +14,7 @@ import {
   type DbError,
   getApplicationById,
   MAX_ATTEMPTS,
+  type OutboxClaim,
   type OutboxUpdate,
   pickNextOutboxRow,
   readOutboxMeta,
@@ -33,10 +34,16 @@ import type { ApplicationRecord, OutboxRecord } from './model';
 
 export const GLOBAL_SEND_SPACING_MS = 2_000;
 export const ROW_LEASE_MS = 120_000;
-export const GLOBAL_LEASE_MS = 20_000;
+/** Covers the 12s ForwardEmail timeout plus slow D1 round-trips around it. */
+export const GLOBAL_LEASE_MS = 35_000;
 export { MAX_ATTEMPTS };
-/** Base retry delays after attempts 1, 2, 3 (attempt 4 failing marks the row `dead`). */
-export const RETRY_BACKOFF_MS = [15_000, 60_000, 240_000] as const;
+/**
+ * Base retry delays (±20% jitter) after attempts 1–5; attempt 6 failing marks the row `dead`.
+ * Spans ~5.5 hours so a multi-hour ForwardEmail outage does not kill automatic mail.
+ */
+export const RETRY_BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000, 14_400_000] as const;
+/** Gateway errors where ForwardEmail may still have accepted the message. */
+const AMBIGUOUS_GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 504]);
 const LEASE_POLL_MS = 250;
 
 export interface DrainOptions {
@@ -130,12 +137,15 @@ const updateForResult = (
     case 'Sent':
       return Effect.succeed({ _tag: 'Sent', nowMs, providerMessageId: result.messageId });
     case 'Undeliverable':
-      return Effect.succeed({
-        _tag: 'Final',
-        status: 'undeliverable',
-        statusCode: result.status,
-        error: result.detail,
-      });
+      // Jason's own inbox is known good: a "rejected recipient" there is a transient fault.
+      return row.kind === 'owner'
+        ? retryOrDead(attempts, nowMs, result.status, result.detail)
+        : Effect.succeed({
+            _tag: 'Final',
+            status: 'undeliverable',
+            statusCode: result.status,
+            error: result.detail,
+          });
     case 'UncertainNetwork':
       // A decision email may already have gone out; never resend it without Jason's say-so.
       return row.kind === 'decision'
@@ -147,33 +157,51 @@ const updateForResult = (
           })
         : retryOrDead(attempts, nowMs, null, result.detail);
     case 'RetryableHttp':
-      return retryOrDead(attempts, nowMs, result.status, result.detail);
+      // Never auto-duplicate a decision email after an ambiguous gateway error.
+      return row.kind === 'decision' && AMBIGUOUS_GATEWAY_STATUSES.has(result.status)
+        ? Effect.succeed({
+            _tag: 'Final',
+            status: 'uncertain',
+            statusCode: result.status,
+            error: result.detail,
+          })
+        : retryOrDead(attempts, nowMs, result.status, result.detail);
   }
 };
 
-/** Claims, renders, sends, and records one row. Returns the send time when a send happened. */
+/** Mutable marker set the moment a send returns, so the lease release can always see it. */
+interface SendMark {
+  atMs: number | null;
+}
+
+/**
+ * Claims, renders, sends, and records one row. `mark.atMs` is set as soon as `sendEmail`
+ * returns — before any D1 write — so spacing is enforced even if recording the result fails.
+ */
 const processRow = (
   db: D1Database,
   config: AppConfig,
   row: OutboxRecord,
-): Effect.Effect<{ readonly sentAtMs: number | null; readonly sent: boolean }, DbError> =>
+  mark: SendMark,
+): Effect.Effect<{ readonly sent: boolean }, DbError> =>
   Effect.gen(function* () {
     const claimNow = yield* Clock.currentTimeMillis;
-    const claimed = yield* claimOutboxRow(db, row.id, claimNow + ROW_LEASE_MS);
-    if (!claimed) {
-      return { sentAtMs: null, sent: false };
-    }
     const attempts = row.attempts + 1;
+    const claim: OutboxClaim = { id: row.id, attempts, leaseUntilMs: claimNow + ROW_LEASE_MS };
+    const claimed = yield* claimOutboxRow(db, row.id, row.attempts, claim.leaseUntilMs);
+    if (!claimed) {
+      return { sent: false };
+    }
 
     const app = yield* getApplicationById(db, row.applicationId);
     if (app === null) {
-      yield* updateOutboxRow(db, row.id, {
+      yield* updateOutboxRow(db, claim, {
         _tag: 'Final',
         status: 'dead',
         statusCode: null,
         error: 'Application row is missing.',
       });
-      return { sentAtMs: null, sent: false };
+      return { sent: false };
     }
 
     const rendered = yield* Effect.result(renderForRow(row, app, config));
@@ -181,19 +209,25 @@ const processRow = (
       yield* Effect.logError('outbox render failed').pipe(
         Effect.annotateLogs({ outboxId: row.id, kind: row.kind }),
       );
-      yield* updateOutboxRow(db, row.id, {
+      yield* updateOutboxRow(db, claim, {
         _tag: 'Final',
         status: 'dead',
         statusCode: null,
         error: `Render failed: ${rendered.failure}`.slice(0, 300),
       });
-      return { sentAtMs: null, sent: false };
+      return { sent: false };
     }
 
     const result = yield* sendEmail(config, rendered.success);
     const sentAtMs = yield* Clock.currentTimeMillis;
+    mark.atMs = sentAtMs;
     const update = yield* updateForResult(row, attempts, result, sentAtMs);
-    yield* updateOutboxRow(db, row.id, update);
+    const recorded = yield* updateOutboxRow(db, claim, update);
+    if (!recorded) {
+      yield* Effect.logWarning('outbox result fenced out by a newer claim').pipe(
+        Effect.annotateLogs({ outboxId: row.id, kind: row.kind, attempt: attempts }),
+      );
+    }
     yield* Effect.logInfo('outbox send').pipe(
       Effect.annotateLogs({
         outboxId: row.id,
@@ -203,7 +237,7 @@ const processRow = (
         next: update._tag === 'Final' ? update.status : update._tag,
       }),
     );
-    return { sentAtMs, sent: result._tag === 'Sent' };
+    return { sent: result._tag === 'Sent' };
   });
 
 /** Acquires the global lease, waiting (within `deadlineMs`) on spacing or a busy holder. */
@@ -264,7 +298,7 @@ export const drainOutbox = (
         break;
       }
 
-      let sentAtMs: number | null = null;
+      const mark: SendMark = { atMs: null };
       const outcome = yield* Effect.gen(function* () {
         // Re-pick under the lease: another isolate may have taken the candidate meanwhile.
         const leaseNow = yield* Clock.currentTimeMillis;
@@ -272,16 +306,14 @@ export const drainOutbox = (
         if (row === null) {
           return 'empty' as const;
         }
-        const processed = yield* processRow(db, config, row);
-        sentAtMs = processed.sentAtMs;
-        return processed;
+        return yield* processRow(db, config, row, mark);
       }).pipe(
         Effect.ensuring(
           Effect.suspend(() =>
             releaseGlobalLease(
               db,
               owner,
-              sentAtMs === null ? null : sentAtMs + GLOBAL_SEND_SPACING_MS,
+              mark.atMs === null ? null : mark.atMs + GLOBAL_SEND_SPACING_MS,
             ),
           ).pipe(
             Effect.catch(error =>

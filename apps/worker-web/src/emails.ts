@@ -688,7 +688,7 @@ const renderSelected = (
       ),
       signoff('Warm regards,', 'Jason Yu', 'The Goblet of Fire'),
     ].join(''),
-    footer: `Sent on ${decided} regarding your application of ${submitted} at ${SITE_HOST}. Please do not reply to ${escapeHtml(ctx.senderAlias)} — write to ${contactEmail} instead.`,
+    footer: `Sent on ${decided} regarding your application of ${submitted} at ${SITE_HOST}. Replies to this email go to ${contactEmail} (${escapeHtml(ctx.senderAlias)} is unmonitored).`,
   });
 
   const text = joinText([
@@ -699,7 +699,7 @@ const renderSelected = (
     `  Email: ${ctx.contactEmail}\n  Phone: ${ctx.contactPhone}`,
     'Send a short email with a few times that work for you and any extra context on the role.',
     'Warm regards,\nJason Yu\nThe Goblet of Fire',
-    `---\nSent on ${decided} regarding your application of ${submitted} at ${SITE_URL}.\nPlease do not reply to ${ctx.senderAlias} — write to ${ctx.contactEmail} instead.`,
+    `---\nSent on ${decided} regarding your application of ${submitted} at ${SITE_URL}.\nReplies to this email go to ${ctx.contactEmail} (${ctx.senderAlias} is unmonitored).`,
   ]);
 
   return {

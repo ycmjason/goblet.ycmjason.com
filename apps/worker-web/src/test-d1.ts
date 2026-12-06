@@ -21,6 +21,8 @@ export class TestD1 {
   readonly sqlite: DatabaseSync;
   /** Throws a synthetic error for statements matching this predicate (fault injection). */
   failWhen: ((sql: string) => boolean) | null = null;
+  /** Runs synchronously before each statement (e.g. to simulate a concurrent writer). */
+  beforeExecute: ((sql: string) => void) | null = null;
   readonly executed: string[] = [];
 
   constructor() {
@@ -34,6 +36,7 @@ export class TestD1 {
   }
 
   async batch(statements: ReadonlyArray<TestStatement>): Promise<D1Result[]> {
+    this.beforeExecute?.('BEGIN IMMEDIATE');
     this.sqlite.exec('BEGIN IMMEDIATE');
     try {
       const results = statements.map(statement => toD1Result(statement.executeSync()));
@@ -111,6 +114,7 @@ export class TestStatement {
 
   executeSync(): ExecResult {
     this.db.executed.push(this.sql);
+    this.db.beforeExecute?.(this.sql);
     if (this.db.failWhen?.(this.sql) === true) {
       throw new Error('D1_ERROR: injected failure');
     }

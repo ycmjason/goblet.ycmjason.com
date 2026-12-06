@@ -46,6 +46,8 @@ export const API_MESSAGES = {
   invalid: 'Some fields in this application are not valid.',
   notFound: 'No endpoint matches this method and path.',
   methodNotAllowed: 'This endpoint does not accept that method.',
+  submissionConflict:
+    'This application draft has changed since it was sent. Fold and throw again to submit the updated version.',
 } as const;
 
 const API_HEADERS = {
@@ -264,7 +266,17 @@ const handleApply = (
       );
     }
 
-    const response: ApplyResponse = { received: true, email: parsed.email.trim() };
+    if (result._tag === 'SubmissionIdConflict') {
+      return errorResponse(
+        new InvalidRequestError({
+          message: API_MESSAGES.submissionConflict,
+          field: 'submissionId',
+        }),
+      );
+    }
+
+    const email = result._tag === 'Duplicate' ? result.applicantEmail : parsed.email.trim();
+    const response: ApplyResponse = { received: true, email };
     return json(200, response);
   });
 
@@ -292,13 +304,23 @@ const handleApi = (
     const health: HealthResponse = { ok: true };
     return Effect.succeed(json(200, health));
   }
-  if (url.pathname === '/api/__dev/emails' && method === 'GET') {
-    if (loadPublicConfig(env).emailTransport === 'console') {
-      return Effect.succeed(json(200, { emails: getDevEmails() }));
-    }
+  if (
+    url.pathname === '/api/__dev/emails' &&
+    method === 'GET' &&
+    isDevEmailPreviewAllowed(env, url)
+  ) {
+    return Effect.succeed(json(200, { emails: getDevEmails() }));
   }
   return Effect.succeed(json(404, { code: 'NotFound', message: API_MESSAGES.notFound }));
 };
+
+const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Dev mail previews need console transport, the explicit dev binding, AND a loopback host. */
+export const isDevEmailPreviewAllowed = (env: WorkerEnv, url: URL): boolean =>
+  env.EMAIL_TRANSPORT === 'console' &&
+  env.DEV_EMAIL_PREVIEW_ENABLED === 'true' &&
+  LOOPBACK_HOSTNAMES.has(url.hostname.toLowerCase());
 
 type Runner = <A>(effect: Effect.Effect<A>) => Promise<A>;
 

@@ -6,6 +6,9 @@ export const WORKER_NAME = 'ycmjason-goblet-web';
 export const D1_DATABASE_NAME = 'ycmjason-goblet-db';
 export const PRODUCTION_DOMAIN = 'goblet.ycmjason.com';
 
+/** Stable synthetic UUID shared by `cf dev` and `db:migrate:local` for local Miniflare D1 state. */
+export const LOCAL_D1_ID = '00000000-0000-4000-8000-000000000001';
+
 const DEV_ORIGINS = [
   'http://localhost:5174',
   'http://127.0.0.1:5174',
@@ -14,7 +17,10 @@ const DEV_ORIGINS = [
 ].join(',');
 
 export default defineConfig(({ mode }) => {
+  const isDevelopment = mode === 'development';
   const isProduction = mode === 'production';
+  const remoteD1Id = process.env.GOBLET_D1_ID?.trim();
+  const d1Id = isDevelopment ? LOCAL_D1_ID : remoteD1Id;
 
   return {
     accountId: PERSONAL_ACCOUNT_ID,
@@ -42,22 +48,26 @@ export default defineConfig(({ mode }) => {
       env: {
         GOBLET_DB: bindings.d1({
           name: D1_DATABASE_NAME,
-          ...(process.env.GOBLET_D1_ID ? { id: process.env.GOBLET_D1_ID } : {}),
+          ...(d1Id ? { id: d1Id } : {}),
         }),
         FORWARDEMAIL_PASSWORD: bindings.secret(),
         TURNSTILE_SECRET_KEY: bindings.secret(),
         MIN_SALARY_GBP: bindings.secret(),
         CONTACT_PHONE: bindings.secret(),
         HMAC_SECRET: bindings.secret(),
-        ALLOWED_ORIGINS: bindings.text(isProduction ? `https://${PRODUCTION_DOMAIN}` : DEV_ORIGINS),
-        PUBLIC_ORIGIN: bindings.text(
-          isProduction ? `https://${PRODUCTION_DOMAIN}` : 'http://127.0.0.1:8788',
+        // Fail closed: every non-development mode defaults to production origins & ForwardEmail.
+        ALLOWED_ORIGINS: bindings.text(
+          isDevelopment ? DEV_ORIGINS : `https://${PRODUCTION_DOMAIN}`,
         ),
-        TURNSTILE_EXPECTED_HOST: bindings.text(isProduction ? PRODUCTION_DOMAIN : 'example.com'),
+        PUBLIC_ORIGIN: bindings.text(
+          isDevelopment ? 'http://127.0.0.1:8788' : `https://${PRODUCTION_DOMAIN}`,
+        ),
+        TURNSTILE_EXPECTED_HOST: bindings.text(isDevelopment ? 'example.com' : PRODUCTION_DOMAIN),
         SENDER_ALIAS: bindings.text('no-reply@ycmjason.com'),
         OWNER_EMAIL: bindings.text('me@ycmjason.com'),
         MAX_DAILY_APPLICATIONS: bindings.text('150'),
-        EMAIL_TRANSPORT: bindings.text(isProduction ? 'forwardemail' : 'console'),
+        EMAIL_TRANSPORT: bindings.text(isDevelopment ? 'console' : 'forwardemail'),
+        DEV_EMAIL_PREVIEW_ENABLED: bindings.text(isDevelopment ? 'true' : 'false'),
         // Distinct namespaces from diary.ycmjason.com (3101 / 3102).
         APPLY_BURST_LIMIT: bindings.rateLimit({
           namespace: '3201',

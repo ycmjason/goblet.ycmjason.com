@@ -324,6 +324,16 @@ describe('decision emails (#5, #6a, #6b)', () => {
     expect(all['5']!.text).toContain('  Email: me@ycmjason.com\n  Phone: +44 7700 900123');
   });
 
+  it('#5 footer says replies go to the contact address', () => {
+    const line =
+      'Replies to this email go to me@ycmjason.com (no-reply@ycmjason.com is unmonitored).';
+    expect(all['5']!.text).toContain(`\n${line}\n`);
+    expect(all['5']!.html).toContain(
+      'Replies to this email go to me@ycmjason.com (no-reply@ycmjason.com is unmonitored).',
+    );
+    expect(body(all['5']!)).not.toContain('Please do not reply');
+  });
+
   it('#6a includes the escaped custom note with preserved line breaks', () => {
     const email = all['6a']!;
     expect(email.html).toContain(

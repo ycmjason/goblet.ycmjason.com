@@ -35,10 +35,6 @@ CREATE TABLE IF NOT EXISTS applications (
   ip_hash TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_applications_token_hash
-  ON applications (decision_token_hash)
-  WHERE decision_token_hash IS NOT NULL;
-
 CREATE INDEX IF NOT EXISTS idx_applications_email_canon_created
   ON applications (applicant_email_canonical, created_at_ms);
 

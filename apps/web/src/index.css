@@ -582,10 +582,16 @@ a {
   text-wrap: balance;
 }
 
+/* Reserve Cloudflare's exact widget box: 300 x 65 (normal) or 150 x 140 (compact, narrow phones). */
 .turnstile-slot {
   width: 300px;
   max-width: 100%;
   min-height: 65px;
+}
+
+.turnstile-slot[data-size="compact"] {
+  width: 150px;
+  min-height: 140px;
 }
 
 .turnstile-host {

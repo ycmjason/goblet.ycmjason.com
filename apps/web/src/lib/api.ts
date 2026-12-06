@@ -21,7 +21,11 @@ export type SubmitFailure =
       readonly field: FieldName | undefined;
       readonly message: string;
     }
-  | { readonly kind: Exclude<SubmitErrorKind, 'turnstile' | 'invalid'> };
+  | {
+      readonly kind: Exclude<SubmitErrorKind, 'turnstile' | 'invalid'>;
+      /** The server refused this `submissionId`; a fresh one is needed before throwing again. */
+      readonly staleSubmission?: boolean;
+    };
 
 const FIELD_FOR: Partial<Record<ApplyField, FieldName>> = {
   email: 'email',
@@ -49,6 +53,9 @@ export const toSubmitFailure = (error: WireFailure): SubmitFailure => {
       const field = typeof error.field === 'string' ? error.field : undefined;
       if (field === 'turnstileToken') {
         return { kind: 'turnstile', retryable: true };
+      }
+      if (field === 'submissionId') {
+        return { kind: 'server', staleSubmission: true };
       }
       return {
         kind: 'invalid',

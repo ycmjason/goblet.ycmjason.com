@@ -3,8 +3,20 @@ import * as Schema from 'effect/Schema';
 import { describe, expect, it } from 'vitest';
 import { type AppConfig, ConfigError, parseAppConfig } from './config';
 import { deriveDecisionToken, sha256Hex } from './crypto';
-import { commitDecisionAtomic, submitApplicationAtomic } from './db';
-import { drainOutbox, GLOBAL_SEND_SPACING_MS, MAX_ATTEMPTS } from './outbox';
+import {
+  claimOutboxRow,
+  commitDecisionAtomic,
+  reclaimStaleSending,
+  submitApplicationAtomic,
+  updateOutboxRow,
+} from './db';
+import {
+  drainOutbox,
+  GLOBAL_LEASE_MS,
+  GLOBAL_SEND_SPACING_MS,
+  MAX_ATTEMPTS,
+  RETRY_BACKOFF_MS,
+} from './outbox';
 import {
   applyBody,
   type Harness,
@@ -100,17 +112,56 @@ describe('drainOutbox', () => {
     ]);
   });
 
-  it('marks 200 sent (with provider id) and 500 undeliverable', async () => {
+  it('marks 200 sent (with provider id) and a rejected applicant recipient undeliverable', async () => {
     const harness = makeHarness();
     harness.fetch.mailReplies.push(
+      { kind: 'status', status: 500, body: '550 recipient rejected' },
       { kind: 'status', status: 200, body: JSON.stringify({ id: 'fe-123' }) },
-      { kind: 'status', status: 500, body: 'recipient rejected' },
     );
     await insert(harness);
     await drain(harness);
     const [applicant, owner] = outbox(harness);
-    expect(applicant).toMatchObject({ status: 'sent', provider_message_id: 'fe-123' });
-    expect(owner).toMatchObject({ status: 'undeliverable', last_status_code: 500 });
+    expect(applicant).toMatchObject({ status: 'undeliverable', last_status_code: 500 });
+    expect(owner).toMatchObject({ status: 'sent', provider_message_id: 'fe-123' });
+  });
+
+  it('retries a generic 500, and any 400/500 on owner mail, instead of giving up', async () => {
+    const harness = makeHarness();
+    harness.fetch.mailReplies.push(
+      { kind: 'status', status: 500, body: 'Internal Server Error' },
+      { kind: 'status', status: 400, body: 'Invalid recipient' },
+    );
+    await insert(harness);
+    await drain(harness);
+    const [applicant, owner] = outbox(harness);
+    expect(applicant).toMatchObject({ status: 'pending', attempts: 1, last_status_code: 500 });
+    expect(owner).toMatchObject({ status: 'pending', attempts: 1, last_status_code: 400 });
+  });
+
+  it('marks decision mail uncertain on 502/504 but retries other decision HTTP errors', async () => {
+    for (const [status, expected] of [
+      [502, 'uncertain'],
+      [504, 'uncertain'],
+      [503, 'pending'],
+    ] as const) {
+      const harness = makeHarness();
+      const app = await insert(harness);
+      harness.db.run("UPDATE email_outbox SET status = 'sent'");
+      const token = await deriveDecisionToken(TEST_HMAC_SECRET, app.id);
+      await harness.run(
+        commitDecisionAtomic(harness.db.asD1(), {
+          tokenHash: await sha256Hex(token),
+          outcome: 'accepted',
+          nowMs: harness.clock.now,
+          customRejectionReason: null,
+        }),
+      );
+      harness.fetch.mailReplies.push({ kind: 'status', status });
+      await drain(harness, { maxJobs: 1 });
+      expect(outbox(harness).find(row => row.kind === 'decision')?.status, String(status)).toBe(
+        expected,
+      );
+    }
   });
 
   it('retries 401 with backoff and marks dead after MAX_ATTEMPTS', async () => {
@@ -126,7 +177,7 @@ describe('drainOutbox', () => {
       if (attempt < MAX_ATTEMPTS) {
         expect(row?.status).toBe('pending');
         const delay = (row?.next_attempt_at_ms ?? 0) - before;
-        const base = [15_000, 60_000, 240_000][attempt - 1] ?? 0;
+        const base = RETRY_BACKOFF_MS[attempt - 1] ?? 0;
         expect(delay).toBeGreaterThanOrEqual(base * 0.8 - 5_000);
         expect(delay).toBeLessThanOrEqual(base * 1.2 + 5_000);
         harness.clock.advance(delay + 1);
@@ -195,7 +246,7 @@ describe('drainOutbox', () => {
     harness.db.run("UPDATE email_outbox SET status = 'sent' WHERE kind = 'applicant'");
     harness.fetch.mailReplies.push({ kind: 'status', status: 429 });
     await drain(harness, { maxJobs: 1 });
-    harness.clock.advance(20_000);
+    harness.clock.advance(80_000);
     await drain(harness, { maxJobs: 1 });
     const [first, second] = sentMails(harness);
     const urlOf = (html: string) => /href="(https:[^"]+\/decide\/[^"]+\/accept)"/.exec(html)?.[1];
@@ -207,6 +258,44 @@ describe('drainOutbox', () => {
       app.id,
     );
     expect(stored?.decision_token_hash).toBe(await sha256Hex(token));
+  });
+
+  it('still enforces send spacing when recording the send result fails', async () => {
+    const harness = makeHarness();
+    await insert(harness);
+    harness.db.failWhen = sql => sql.includes("SET status = 'sent'");
+    await expect(drain(harness, { maxJobs: 1 })).rejects.toBeDefined();
+    const sentAt = harness.fetch.mailCalls()[0]?.atMs ?? 0;
+    expect(harness.db.one('SELECT lease_owner, next_send_after_ms FROM outbox_meta')).toEqual({
+      lease_owner: null,
+      next_send_after_ms: sentAt + GLOBAL_SEND_SPACING_MS,
+    });
+  });
+
+  it('fences result writes to the exact claim so a stale claimant cannot overwrite', async () => {
+    expect(GLOBAL_LEASE_MS).toBe(35_000);
+    const harness = makeHarness();
+    await insert(harness);
+    const db = harness.db.asD1();
+    const [row] = outbox(harness);
+    const id = row?.id ?? '';
+    const now = harness.clock.now;
+    expect(await harness.run(claimOutboxRow(db, id, 0, now + 1))).toBe(true);
+    harness.clock.advance(10);
+    await harness.run(reclaimStaleSending(db, harness.clock.now));
+    expect(await harness.run(claimOutboxRow(db, id, 0, now + 99))).toBe(false);
+    expect(await harness.run(claimOutboxRow(db, id, 1, now + 99))).toBe(true);
+    const sent = { _tag: 'Sent', nowMs: now, providerMessageId: 'x' } as const;
+    expect(
+      await harness.run(updateOutboxRow(db, { id, attempts: 1, leaseUntilMs: now + 1 }, sent)),
+    ).toBe(false);
+    expect(harness.db.one('SELECT status, attempts FROM email_outbox WHERE id = ?', id)).toEqual({
+      status: 'sending',
+      attempts: 2,
+    });
+    expect(
+      await harness.run(updateOutboxRow(db, { id, attempts: 2, leaseUntilMs: now + 99 }, sent)),
+    ).toBe(true);
   });
 
   it('leaves work for cron when another isolate holds the lease beyond the wait budget', async () => {

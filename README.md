@@ -20,7 +20,7 @@ pnpm dev:worker
 pnpm dev:web
 ```
 
-Local development defaults to Cloudflare's official Turnstile always-pass test keys and `EMAIL_TRANSPORT=console` so no real email is sent. Create `apps/worker-web/.dev.vars` to supply synthetic dev secrets (for example `MIN_SALARY_GBP`, `HMAC_SECRET`, `CONTACT_PHONE`, `TURNSTILE_SECRET_KEY`, `FORWARDEMAIL_PASSWORD`).
+Local development (`--mode development`) uses Cloudflare's official Turnstile always-pass test keys, a stable local D1 UUID (`00000000-0000-4000-8000-000000000001`), and `EMAIL_TRANSPORT=console` with loopback-only email previews at `GET /api/__dev/emails`. Create `apps/worker-web/.dev.vars` to supply synthetic dev secrets (`MIN_SALARY_GBP`, `HMAC_SECRET`, `CONTACT_PHONE`, `TURNSTILE_SECRET_KEY`).
 
 ## Quality Gates
 
@@ -37,12 +37,23 @@ To verify no committed file or built asset contains the real production threshol
 
 ## First-Time Production Rollout
 
-1. Create the D1 database `ycmjason-goblet-db` on the personal Cloudflare account (`cf d1 create ycmjason-goblet-db`) and apply migrations (`pnpm db:migrate:remote`).
-2. Create a Cloudflare Turnstile widget (Managed mode) for `goblet.ycmjason.com` and record its public site key (`VITE_TURNSTILE_SITE_KEY`) and secret key (`TURNSTILE_SECRET_KEY`).
+1. Create the D1 database on the personal Cloudflare account:
+   ```sh
+   pnpm -F @goblet/worker-web exec cf d1 create --name ycmjason-goblet-db
+   ```
+   Record the returned database UUID as `GOBLET_D1_ID` in baymutt, then apply migrations:
+   ```sh
+   pnpm db:migrate:remote
+   ```
+2. Create a Cloudflare Turnstile widget (Managed mode) for `goblet.ycmjason.com` and record its public site key (`TURNSTILE_SITE_KEY` / `VITE_TURNSTILE_SITE_KEY`) and secret key (`TURNSTILE_SECRET_KEY`).
 3. Create the `no-reply@ycmjason.com` alias password in ForwardEmail (`FORWARDEMAIL_PASSWORD`).
-4. Populate baymutt environment `ycmjason/goblet.ycmjason.com/production` with `FORWARDEMAIL_PASSWORD`, `TURNSTILE_SECRET_KEY`, `MIN_SALARY_GBP`, `CONTACT_PHONE`, and `HMAC_SECRET` (32+ random bytes).
-5. Push runtime secrets (`pnpm -F @goblet/worker-web run secrets:push`).
-6. Connect **Cloudflare Workers Builds** on `main` (plain build vars: `NODE_VERSION=26`, `VITE_TURNSTILE_SITE_KEY`; build command: `pnpm build`; deploy command: `cf deploy --mode production --prebuilt`). Apply new D1 migrations before deploying schema changes.
+4. Populate baymutt environment `ycmjason/goblet.ycmjason.com/production` with `GOBLET_D1_ID`, `TURNSTILE_SITE_KEY`, `FORWARDEMAIL_PASSWORD`, `TURNSTILE_SECRET_KEY`, `MIN_SALARY_GBP`, `CONTACT_PHONE`, and `HMAC_SECRET` (32+ random bytes).
+5. Run the initial deploy (uploads the Worker version together with all runtime secrets via `--secrets-file`):
+   ```sh
+   pnpm -F @goblet/worker-web run deploy
+   ```
+   For later secret rotations on the existing Worker, run `pnpm -F @goblet/worker-web run secrets:push` (note: avoid rotating `HMAC_SECRET` while pending 90-day decision links still need to be used).
+6. Connect **Cloudflare Workers Builds** on `main` (plain build vars: `NODE_VERSION=26`, `VITE_TURNSTILE_SITE_KEY`, `GOBLET_D1_ID`; build command: `pnpm build`; deploy command: `pnpm -F @goblet/worker-web exec cf deploy --mode production --prebuilt`). Apply new D1 migrations before deploying schema changes.
 
 ## Licence
 

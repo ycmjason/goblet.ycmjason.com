@@ -46,7 +46,7 @@ const acquireToken = (signal: AbortSignal) =>
         : { kind: 'turnstile', retryable: false },
   });
 
-const submitProgram = (draft: Draft, signal: AbortSignal) =>
+const submitProgram = (draft: Draft, signal: AbortSignal, onAttempt: () => void) =>
   Effect.gen(function* () {
     const payload = toPayload(draft);
     if (payload === undefined) {
@@ -55,6 +55,7 @@ const submitProgram = (draft: Draft, signal: AbortSignal) =>
     const client = yield* GobletClient;
     const attempt = Effect.gen(function* () {
       const turnstileToken = yield* acquireToken(signal);
+      yield* Effect.sync(onAttempt);
       return yield* client.submit({ ...payload, turnstileToken });
     });
     // The token is consumed on use and the widget re-arms itself, so one retry gets a fresh one.
@@ -68,12 +69,17 @@ const submitProgram = (draft: Draft, signal: AbortSignal) =>
 
 export const submitApplication = (
   draft: Draft,
-  options: { readonly signal: AbortSignal; readonly holdMs: number },
+  options: {
+    readonly signal: AbortSignal;
+    readonly holdMs: number;
+    /** Called just before each request goes over the wire with this draft's `submissionId`. */
+    readonly onAttempt: () => void;
+  },
 ): Promise<SubmitOutcome> =>
   Effect.runPromise(
     Effect.all(
       [
-        submitProgram(draft, options.signal).pipe(
+        submitProgram(draft, options.signal, options.onAttempt).pipe(
           Effect.match({
             onSuccess: ({ email }): SubmitOutcome => ({ ok: true, email }),
             onFailure: (failure): SubmitOutcome =>

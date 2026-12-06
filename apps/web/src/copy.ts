@@ -74,7 +74,7 @@ export const ERRORS = {
   salaryNotNumber:
     'Enter a single whole number in pounds, such as 95000. Text and ranges are not accepted.',
   salaryDecimals: 'Enter whole pounds only, without pence.',
-  salaryNegative: 'Enter 0 or a positive amount.',
+  salaryNegative: 'Enter £1 or more.',
   salaryTooLarge: (formattedMax: string) => `Enter an amount of ${formattedMax} or less.`,
   arrangementEmpty: 'Choose a working arrangement.',
   techStackTooLong: 'Keep the tech stack to 200 characters or fewer.',
@@ -182,13 +182,13 @@ export const SUBMIT_ERRORS: Readonly<Record<SubmitErrorKind, SubmitErrorCopy>> =
   'rate-ip': {
     line: 'The Goblet is cooling.',
     reason:
-      'Too many applications from this connection in the last minute. Your application is intact — wait a minute, then throw again.',
+      'Too many applications have come from this connection recently. Your application is intact — try again in a little while.',
     canThrowAgain: true,
   },
   'rate-email': {
     line: 'Enough paper for one address.',
     reason:
-      'This email address has reached the limit of 3 applications this hour. Your application is intact — wait an hour, or use a different address.',
+      'This email address has reached its limit of two applications per hour, or three per day. Your application is intact — try again later, or use a different address.',
     canThrowAgain: false,
   },
   capacity: {

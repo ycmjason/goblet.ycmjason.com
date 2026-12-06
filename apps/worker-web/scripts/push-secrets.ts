@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Pushes all runtime secrets declared in `.env.schema` to the personal Cloudflare account via
- * `cf workers secrets bulk` using a temporary `0600` JSON file that is always deleted in `finally`.
+ * `cf workers secrets bulk-edit` using a temporary `0600` JSON file that is always deleted in `finally`.
  * Never puts secret values on argv or stdout.
  */
 import { execFileSync } from 'node:child_process';
@@ -40,16 +40,20 @@ try {
   chmodSync(bodyPath, 0o600);
 
   const deployToken = process.env.CLOUDFLARE_DEPLOY_TOKEN?.trim();
-  execFileSync('cf', ['workers', 'secrets', 'bulk', WORKER_NAME, '--file', bodyPath], {
-    cwd: packageDir,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      CI: 'true',
-      CLOUDFLARE_ACCOUNT_ID: PERSONAL_ACCOUNT_ID,
-      ...(deployToken ? { CLOUDFLARE_API_TOKEN: deployToken } : {}),
+  execFileSync(
+    'cf',
+    ['workers', 'secrets', 'bulk-edit', '--worker', WORKER_NAME, '--file', bodyPath],
+    {
+      cwd: packageDir,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        CI: 'true',
+        CLOUDFLARE_ACCOUNT_ID: PERSONAL_ACCOUNT_ID,
+        ...(deployToken ? { CLOUDFLARE_API_TOKEN: deployToken } : {}),
+      },
     },
-  });
+  );
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

@@ -33,7 +33,7 @@ export interface MailTransportConfig {
 
 export type SendResult =
   | { readonly _tag: 'Sent'; readonly messageId: string | null }
-  | { readonly _tag: 'Undeliverable'; readonly status: 500; readonly detail: string }
+  | { readonly _tag: 'Undeliverable'; readonly status: number; readonly detail: string }
   | { readonly _tag: 'RetryableHttp'; readonly status: number; readonly detail: string }
   | { readonly _tag: 'UncertainNetwork'; readonly detail: string };
 
@@ -77,6 +77,10 @@ const describeError = (error: unknown): string => {
   return String(error);
 };
 
+/** ForwardEmail wording for a recipient the receiving server refused. */
+export const RECIPIENT_REJECTED_PATTERN =
+  /550|undeliverable|invalid recipient|recipient rejected|no such user|mailbox unavailable|user unknown|mailbox not found/i;
+
 type HttpOutcome =
   | { readonly kind: 'response'; readonly status: number; readonly body: string }
   | { readonly kind: 'network'; readonly detail: string };
@@ -101,10 +105,20 @@ const classify = (outcome: HttpOutcome): SendResult => {
     return { _tag: 'Sent', messageId };
   }
   const detail = truncateDetail(`HTTP ${status}: ${body}`);
-  if (status === 500) {
-    return { _tag: 'Undeliverable', status: 500, detail };
+  if ((status === 400 || status === 500) && RECIPIENT_REJECTED_PATTERN.test(body)) {
+    return { _tag: 'Undeliverable', status, detail };
   }
+  // A bare 500 (or any other status) may be a transient ForwardEmail fault: retry it.
   return { _tag: 'RetryableHttp', status, detail };
+};
+
+/** UTF-8 safe `Basic` credentials (plain `btoa` throws on non-Latin-1 characters). */
+export const encodeBasicCredentials = (username: string, password: string): string => {
+  let binary = '';
+  for (const byte of new TextEncoder().encode(`${username}:${password}`)) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
 };
 
 const sendViaForwardEmail = (
@@ -120,8 +134,9 @@ const sendViaForwardEmail = (
       } satisfies SendResult;
     }
     const fetchFn = yield* FetchHttpClient.Fetch;
-    const credentials = btoa(
-      `${config.senderAlias}:${Redacted.value(config.forwardEmailPassword)}`,
+    const credentials = encodeBasicCredentials(
+      config.senderAlias,
+      Redacted.value(config.forwardEmailPassword),
     );
     const payload = {
       from: formatFrom(config.senderAlias),

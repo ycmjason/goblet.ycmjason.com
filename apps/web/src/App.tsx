@@ -10,6 +10,7 @@ import { HumanCheckOverlay } from './components/HumanCheckOverlay';
 import { ReceiptSheet } from './components/ReceiptSheet';
 import { ThrowStage } from './components/ThrowStage';
 import { TurnstileHost } from './components/TurnstileHost';
+import { useHumanCheckOpen } from './hooks/useHumanCheckOpen';
 import { usePrefersReducedMotion } from './hooks/useMediaQuery';
 import { useViewport } from './hooks/useViewport';
 import type { EngineMode, GobletEngine } from './scene/engineTypes';
@@ -95,6 +96,7 @@ export const App = () => {
   } as CSSProperties;
 
   const showDesktopChrome = isDesktop && stage !== 'arrival';
+  const humanCheckOpen = useHumanCheckOpen();
 
   return (
     <div
@@ -103,88 +105,91 @@ export const App = () => {
       data-renderer={renderer}
       style={rootStyle}
     >
-      <HallBackdrop layout={layout} warm={warm} width={width} height={height} />
-      <GobletFallback
-        layout={layout}
-        warm={warm}
-        visible={renderer === 'fallback'}
-        animate={!reducedMotion}
-      />
-      {useWebgl ? (
-        <GobletCanvas
+      {/* While the human check is up, everything but the overlay and the widget is inert. */}
+      <div inert={humanCheckOpen}>
+        <HallBackdrop layout={layout} warm={warm} width={width} height={height} />
+        <GobletFallback
           layout={layout}
-          mode={ENGINE_MODE[stage]}
-          width={width}
-          height={height}
-          visible={renderer === 'webgl'}
-          onReady={onReady}
-          onUnavailable={onUnavailable}
+          warm={warm}
+          visible={renderer === 'fallback'}
+          animate={!reducedMotion}
         />
-      ) : null}
-
-      {showDesktopChrome ? (
-        <div className="pointer-events-auto fixed top-[52px] left-16 z-20">
-          <Lockup />
-          {stage === 'form' ? <Whisper className="mt-3" /> : null}
-        </div>
-      ) : null}
-      {!isDesktop && (stage === 'throw' || stage === 'burning') ? (
-        <div className="fixed top-[18px] left-5 z-20">
-          <Lockup compact />
-        </div>
-      ) : null}
-      {showDesktopChrome && (stage === 'form' || stage === 'receipt') ? (
-        <UtilityLinks className="fixed bottom-[22px] left-16 z-20" />
-      ) : null}
-
-      {stage === 'arrival' && !isDesktop ? <ArrivalStage /> : null}
-
-      <AnimatePresence>
-        {stage === 'form' ? (
-          <motion.div
-            key="sheet"
-            {...motionProps}
-            className={isDesktop ? 'fixed top-[26px] bottom-[24px] z-10' : 'relative z-10'}
-            style={
-              isDesktop
-                ? { right: SHEET_MARGIN, width: sheetWidth, transformPerspective: 1200 }
-                : { transformPerspective: 1200 }
-            }
-          >
-            {isDesktop ? (
-              <div className="paper-shadow h-full rotate-[-0.55deg]">
-                <ApplicationSheet isDesktop />
-              </div>
-            ) : (
-              <ApplicationSheet isDesktop={false} />
-            )}
-          </motion.div>
+        {useWebgl ? (
+          <GobletCanvas
+            layout={layout}
+            mode={ENGINE_MODE[stage]}
+            width={width}
+            height={height}
+            visible={renderer === 'webgl'}
+            onReady={onReady}
+            onUnavailable={onUnavailable}
+          />
         ) : null}
-      </AnimatePresence>
 
-      {stage === 'throw' || stage === 'burning' ? (
-        <ThrowStage
-          layout={layout}
-          width={width}
-          height={height}
-          isDesktop={isDesktop}
-          staticRenderer={renderer === 'fallback'}
-          reducedMotion={reducedMotion}
-          onIgnite={onIgnite}
-        />
-      ) : null}
+        {showDesktopChrome ? (
+          <div className="pointer-events-auto fixed top-[52px] left-16 z-20">
+            <Lockup />
+            {stage === 'form' ? <Whisper className="mt-3" /> : null}
+          </div>
+        ) : null}
+        {!isDesktop && (stage === 'throw' || stage === 'burning') ? (
+          <div className="fixed top-[18px] left-5 z-20">
+            <Lockup compact />
+          </div>
+        ) : null}
+        {showDesktopChrome && (stage === 'form' || stage === 'receipt') ? (
+          <UtilityLinks className="fixed bottom-[22px] left-16 z-20" />
+        ) : null}
 
-      {stage === 'receipt' && isDesktop ? <ReceiptSheet isDesktop /> : null}
-      {stage === 'receipt' && !isDesktop ? (
-        <div className="relative z-10 flex min-h-dvh flex-col items-center gap-6 px-0 pt-10 pb-4">
-          <Lockup centred />
-          <ReceiptSheet isDesktop={false} />
-          <UtilityLinks className="justify-center text-[10px]" />
-        </div>
-      ) : null}
+        {stage === 'arrival' && !isDesktop ? <ArrivalStage /> : null}
+
+        <AnimatePresence>
+          {stage === 'form' ? (
+            <motion.div
+              key="sheet"
+              {...motionProps}
+              className={isDesktop ? 'fixed top-[26px] bottom-[24px] z-10' : 'relative z-10'}
+              style={
+                isDesktop
+                  ? { right: SHEET_MARGIN, width: sheetWidth, transformPerspective: 1200 }
+                  : { transformPerspective: 1200 }
+              }
+            >
+              {isDesktop ? (
+                <div className="paper-shadow h-full rotate-[-0.55deg]">
+                  <ApplicationSheet isDesktop />
+                </div>
+              ) : (
+                <ApplicationSheet isDesktop={false} />
+              )}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        {stage === 'throw' || stage === 'burning' ? (
+          <ThrowStage
+            layout={layout}
+            width={width}
+            height={height}
+            isDesktop={isDesktop}
+            staticRenderer={renderer === 'fallback'}
+            reducedMotion={reducedMotion}
+            onIgnite={onIgnite}
+          />
+        ) : null}
+
+        {stage === 'receipt' && isDesktop ? <ReceiptSheet isDesktop /> : null}
+        {stage === 'receipt' && !isDesktop ? (
+          <div className="relative z-10 flex min-h-dvh flex-col items-center gap-6 px-0 pt-10 pb-4">
+            <Lockup centred />
+            <ReceiptSheet isDesktop={false} />
+            <UtilityLinks className="justify-center text-[10px]" />
+          </div>
+        ) : null}
+      </div>
 
       <TurnstileHost />
-      <HumanCheckOverlay />
+      <HumanCheckOverlay open={humanCheckOpen} />
     </div>
   );
 };

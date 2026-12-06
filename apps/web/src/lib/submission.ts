@@ -5,6 +5,7 @@
 import { matchesMedia, REDUCED_MOTION_QUERY } from '../hooks/useMediaQuery';
 import { gobletStore } from '../store/gobletStore';
 import type { SubmitFailure } from './api';
+import { turnstile } from './turnstile';
 
 export const BURN_HOLD_MS = 1_400;
 export const BURN_HOLD_REDUCED_MS = 250;
@@ -23,8 +24,6 @@ export const prefetchSubmit = (): void => {
 let active: { readonly id: number; readonly controller: AbortController } | undefined;
 let sequence = 0;
 
-export const isSubmitting = (): boolean => active !== undefined;
-
 const fail = (failure: SubmitFailure) => {
   const store = gobletStore.getState();
   if (failure.kind === 'invalid') {
@@ -33,6 +32,9 @@ const fail = (failure: SubmitFailure) => {
       failure.field === undefined ? undefined : { field: failure.field, message: failure.message },
     );
     return;
+  }
+  if (failure.kind !== 'turnstile' && failure.staleSubmission === true) {
+    store.rotateSubmissionId();
   }
   store.submitFailed(failure.kind);
 };
@@ -50,7 +52,11 @@ export const startSubmission = (): void => {
   const holdMs = matchesMedia(REDUCED_MOTION_QUERY) ? BURN_HOLD_REDUCED_MS : BURN_HOLD_MS;
   loadSubmit()
     .then(({ submitApplication }) =>
-      submitApplication(store.draft, { signal: controller.signal, holdMs }),
+      submitApplication(store.draft, {
+        signal: controller.signal,
+        holdMs,
+        onAttempt: () => gobletStore.getState().markAttempted(),
+      }),
     )
     .then(
       outcome => {
@@ -60,6 +66,8 @@ export const startSubmission = (): void => {
         active = undefined;
         if (outcome.ok) {
           gobletStore.getState().submitSucceeded(outcome.email);
+          // The spent token is only replaced now, so no second challenge flashes mid-flight.
+          turnstile.refresh();
           return;
         }
         if ('cancelled' in outcome) {

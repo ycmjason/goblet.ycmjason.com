@@ -26,6 +26,7 @@ export const TurnstileHost = () => {
     }
     if (slot === undefined) {
       host.dataset.parked = 'true';
+      host.style.height = '';
       return;
     }
     host.dataset.parked = 'false';
@@ -33,7 +34,8 @@ export const TurnstileHost = () => {
     const follow = () => {
       const rect = slot.getBoundingClientRect();
       host.style.transform = `translate(${Math.round(rect.left)}px, ${Math.round(rect.top)}px)`;
-      host.style.width = `${Math.max(rect.width, 150)}px`;
+      host.style.width = `${Math.round(rect.width)}px`;
+      host.style.height = `${Math.round(rect.height)}px`;
       frame = requestAnimationFrame(follow);
     };
     follow();

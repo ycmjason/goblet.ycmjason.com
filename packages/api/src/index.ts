@@ -50,6 +50,42 @@ const containsControlChars = (value: string): boolean => {
   return false;
 };
 
+const containsUnsafeMultilineControlChars = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 0x09 || code === 0x0a || code === 0x0d) {
+      continue;
+    }
+    if (isControlCode(code)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/** Lightweight client/server email validity check shared with `ApplyRequestSchema`. */
+export const isValidEmail = (raw: string): boolean => {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_EMAIL_CHARS) {
+    return false;
+  }
+  if (containsControlChars(trimmed)) {
+    return false;
+  }
+  const parts = trimmed.split('@');
+  if (parts.length !== 2) {
+    return false;
+  }
+  const [local = '', domain = ''] = parts;
+  if (local.length === 0 || local.length > 64 || domain.length === 0 || domain.length > 253) {
+    return false;
+  }
+  if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return false;
+  }
+  return EMAIL_PATTERN.test(trimmed);
+};
+
 const replaceControlChars = (value: string, replacement: string): string => {
   let out = '';
   for (let i = 0; i < value.length; i += 1) {
@@ -191,31 +227,18 @@ const hasNoControlChars = (label: string) =>
     message: `${label} contains invalid characters.`,
   });
 
-const hasValidEmailFormat = Schema.makeFilter<string>(
-  value => {
-    if (value.length === 0 || value.length > MAX_EMAIL_CHARS) {
-      return false;
-    }
-    if (containsControlChars(value)) {
-      return false;
-    }
-    const parts = value.split('@');
-    if (parts.length !== 2) {
-      return false;
-    }
-    const [local = '', domain = ''] = parts;
-    if (local.length === 0 || local.length > 64 || domain.length === 0 || domain.length > 253) {
-      return false;
-    }
-    if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
-      return false;
-    }
-    return EMAIL_PATTERN.test(value);
-  },
+const hasValidEmailFormat = Schema.makeFilter<string>(isValidEmail, {
+  identifier: 'ValidEmailFormat',
+  description: 'Must be a valid email address.',
+  message: 'Enter a valid email address.',
+});
+
+const hasNoUnsafePitchControlChars = Schema.makeFilter<string>(
+  value => !containsUnsafeMultilineControlChars(value),
   {
-    identifier: 'ValidEmailFormat',
-    description: 'Must be a valid email address.',
-    message: 'Enter a valid email address.',
+    identifier: 'NoUnsafePitchControlChars',
+    description: 'Pitch must not contain binary or non-whitespace control characters.',
+    message: 'Pitch contains invalid control characters.',
   },
 );
 
@@ -263,7 +286,11 @@ export const ApplyRequestSchema = Schema.Struct({
     Schema.annotateEncoded({
       description: `Why should Jason pick this job? (1-${MAX_PITCH_CHARS} characters).`,
     }),
-    Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_PITCH_CHARS)),
+    Schema.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_PITCH_CHARS),
+      hasNoUnsafePitchControlChars,
+    ),
   ),
   isRealJob: Schema.Boolean.annotate({
     description: 'Whether the applicant confirms this is a real job.',
@@ -442,26 +469,3 @@ export const parseSalaryInput = (raw: string): number | null => {
 /** Formats a positive whole-pound integer as `£95,000` (en-GB). */
 export const formatGbp = (amount: number): string =>
   `£${Math.round(amount).toLocaleString('en-GB')}`;
-
-/** Lightweight client/server email validity check mirroring `ApplyRequestSchema`. */
-export const isValidEmail = (raw: string): boolean => {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_EMAIL_CHARS) {
-    return false;
-  }
-  if (containsControlChars(trimmed)) {
-    return false;
-  }
-  const parts = trimmed.split('@');
-  if (parts.length !== 2) {
-    return false;
-  }
-  const [local = '', domain = ''] = parts;
-  if (local.length === 0 || local.length > 64 || domain.length === 0 || domain.length > 253) {
-    return false;
-  }
-  if (domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
-    return false;
-  }
-  return EMAIL_PATTERN.test(trimmed);
-};

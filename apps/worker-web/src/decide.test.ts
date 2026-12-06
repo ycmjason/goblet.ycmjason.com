@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { sha256Hex } from './crypto';
+import { consumeResendAndRequeueAtomic } from './db';
 import { DECIDE_SECURITY_HEADERS, RESEND_BANNER } from './decide';
 import { STANDARD_REJECTION_PARAGRAPHS } from './emails';
 import { escapeHtml } from './format';
@@ -221,6 +223,36 @@ describe('POST /decide/:token/accept|reject', () => {
     expect(outcome(harness)?.outcome).toBe('pending_review');
   });
 
+  it('refuses an unreadable reject body with 400 instead of a blank rejection', async () => {
+    const { harness, token } = await setup();
+    const request = new Request(`https://goblet.ycmjason.com/decide/${token}/reject`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        'sec-fetch-site': 'same-origin',
+      },
+      body: new Uint8Array([0x72, 0x65, 0x61, 0x73, 0x6f, 0x6e, 0x3d, 0xff, 0xfe]),
+    });
+    const before = mailCount(harness);
+    const response = await callWorker(harness, request);
+    expect(response.status).toBe(400);
+    expectSecurityHeaders(response);
+    expect(await response.text()).toContain('This request could not be read.');
+    expect(outcome(harness)?.outcome).toBe('pending_review');
+    expect(mailCount(harness)).toBe(before);
+  });
+
+  it('shows the load-failure copy when D1 is unavailable on GET', async () => {
+    const { harness, token } = await setup();
+    harness.db.failWhen = sql => sql.includes('WHERE decision_token_hash = ?');
+    const response = await callWorker(harness, decideRequest(`/decide/${token}/accept`));
+    expect(response.status).toBe(503);
+    expectSecurityHeaders(response);
+    const html = await response.text();
+    expect(html).toContain('This page could not be loaded.');
+    expect(html).toContain('No decision was changed. Try again in a moment.');
+  });
+
   it('shows the pre-commit failure copy (with the note kept) when D1 fails', async () => {
     const { harness, token } = await setup();
     harness.db.failWhen = sql => sql.includes('UPDATE applications SET outcome');
@@ -304,6 +336,54 @@ describe('status page and one-time resend', () => {
     expect(html).toContain('Accepted · Sending');
     expect(html).toContain('Refresh status');
     expect(html).not.toContain('name="nonce"');
+  });
+
+  it('expires status, confirm views, and resend 90 days after receipt even once decided', async () => {
+    const { harness, token } = await uncertainSetup();
+    const html = await (await callWorker(harness, decideRequest(`/decide/${token}/status`))).text();
+    const nonce = nonceFrom(html);
+    expect(nonce).not.toBe('');
+    const before = mailCount(harness);
+
+    harness.clock.advance(90 * DAY);
+    for (const path of [
+      `/decide/${token}/status`,
+      `/decide/${token}/accept`,
+      `/decide/${token}/reject`,
+    ]) {
+      const response = await callWorker(harness, decideRequest(path));
+      expect(response.status, path).toBe(410);
+      expectSecurityHeaders(response);
+      const page = await response.text();
+      expect(page).toContain('This decision link has expired.');
+      expect(page).not.toContain('sarah@hogwarts.example');
+      expect(page).not.toContain('Hogwarts School');
+    }
+
+    const resend = await callWorker(
+      harness,
+      decideRequest(`/decide/${token}/resend`, { method: 'POST', form: { nonce } }),
+    );
+    expect(resend.status).toBe(410);
+    expect(mailCount(harness)).toBe(before);
+    expect(
+      harness.db.one<{ status: string }>("SELECT status FROM email_outbox WHERE kind = 'decision'"),
+    ).toEqual({ status: 'uncertain' });
+  });
+
+  it('refuses an expired resend in SQL even if the nonce matches', async () => {
+    const { harness, token } = await uncertainSetup();
+    const html = await (await callWorker(harness, decideRequest(`/decide/${token}/status`))).text();
+    const nonceHash = await sha256Hex(nonceFrom(html));
+    const app = harness.db.one<{ id: string }>('SELECT id FROM applications');
+    const result = await harness.run(
+      consumeResendAndRequeueAtomic(harness.db.asD1(), {
+        applicationId: app?.id ?? '',
+        nonceHash,
+        nowMs: harness.clock.now + 90 * DAY,
+      }),
+    );
+    expect(result.requeued).toBe(false);
   });
 
   it('redirects status to the accept page while still pending', async () => {

@@ -40,17 +40,43 @@ describe('sendEmail (ForwardEmail)', () => {
     });
   });
 
+  it('encodes non-Latin-1 credentials as UTF-8 instead of throwing', async () => {
+    const harness = makeHarness();
+    const config = { ...live, forwardEmailPassword: Redacted.make('pässwörd✓密码') };
+    expect(await harness.run(sendEmail(config, email))).toMatchObject({ _tag: 'Sent' });
+    const headers = new Headers(harness.fetch.calls[0]?.init?.headers);
+    expect(headers.get('authorization')).toBe(
+      `Basic ${Buffer.from('no-reply@ycmjason.com:pässwörd✓密码', 'utf8').toString('base64')}`,
+    );
+  });
+
   it('omits replyTo when absent', async () => {
     const harness = makeHarness();
     await harness.run(sendEmail(live, email));
     expect(JSON.parse(harness.fetch.calls[0]?.body ?? '{}')).not.toHaveProperty('replyTo');
   });
 
-  it('classifies 500 as Undeliverable and 400/401/403/429/502/503/504 as RetryableHttp', async () => {
+  it('classifies 400/500 with recipient-rejection wording as Undeliverable', async () => {
     const harness = makeHarness();
-    harness.fetch.mailReplies.push({ kind: 'status', status: 500, body: 'no such user' });
+    for (const [status, body] of [
+      [500, 'no such user'],
+      [500, '550 5.1.1 Recipient address rejected'],
+      [400, 'Mailbox unavailable'],
+      [400, 'User unknown in virtual mailbox table'],
+    ] as const) {
+      harness.fetch.mailReplies.push({ kind: 'status', status, body });
+      expect(await harness.run(sendEmail(live, email))).toMatchObject({
+        _tag: 'Undeliverable',
+        status,
+      });
+    }
+  });
+
+  it('classifies generic 500 and 400/401/403/429/502/503/504 as RetryableHttp', async () => {
+    const harness = makeHarness();
+    harness.fetch.mailReplies.push({ kind: 'status', status: 500, body: 'Internal Server Error' });
     expect(await harness.run(sendEmail(live, email))).toMatchObject({
-      _tag: 'Undeliverable',
+      _tag: 'RetryableHttp',
       status: 500,
     });
     for (const status of [400, 401, 403, 429, 502, 503, 504]) {

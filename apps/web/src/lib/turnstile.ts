@@ -16,7 +16,7 @@ type TurnstileRenderOptions = {
   readonly appearance: 'always' | 'execute' | 'interaction-only';
   readonly theme: 'light' | 'dark' | 'auto';
   readonly 'refresh-expired': 'auto' | 'manual' | 'never';
-  readonly size: 'normal' | 'compact' | 'flexible';
+  readonly size: TurnstileSize;
   readonly language?: string;
   readonly callback: (token: string) => void;
   readonly 'expired-callback': () => void;
@@ -60,6 +60,12 @@ export class TurnstileCancelled extends Error {
   readonly kind = 'cancelled';
 }
 
+export type TurnstileSize = 'normal' | 'compact';
+
+/** `compact` (150 x 140) on narrow phones, where the 300 x 65 `normal` widget would overflow. */
+export const turnstileSizeFor = (viewportWidth: number): TurnstileSize =>
+  viewportWidth < 400 ? 'compact' : 'normal';
+
 const siteKey = (): string => {
   const configured = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim();
   return configured !== undefined && configured.length > 0 ? configured : DEFAULT_TEST_SITE_KEY;
@@ -82,6 +88,9 @@ const loadScript = (): Promise<TurnstileApi> => {
     script.defer = true;
     script.addEventListener('load', () => {
       if (window.turnstile === undefined) {
+        // Never cache a failed load: `Retry check` must be able to try again.
+        scriptPromise = undefined;
+        script.remove();
         reject(new TurnstileUnavailable('Turnstile did not initialise.'));
         return;
       }
@@ -102,11 +111,16 @@ type Waiter = {
   readonly reject: (error: Error) => void;
 };
 
-class TurnstileManager {
+export class TurnstileManager {
+  /** The widget's size, fixed at first render so slots can reserve the right height. */
+  readonly size: TurnstileSize =
+    typeof window === 'undefined' ? 'normal' : turnstileSizeFor(window.innerWidth);
   private api: TurnstileApi | undefined;
   private widgetId: string | undefined;
   private container: HTMLElement | undefined;
   private token: string | undefined;
+  /** A token was handed out and the widget has not been reset since. */
+  private spent = false;
   private status: TurnstileStatus = 'idle';
   private snapshot: TurnstileSnapshot = { status: 'idle', hasToken: false };
   private readonly listeners = new Set<() => void>();
@@ -132,14 +146,19 @@ class TurnstileManager {
     }
   }
 
+  /**
+   * Hands a single-use token to whoever is waiting. The widget is deliberately *not* reset here:
+   * a fresh challenge must not flash up while `POST /api/apply` is still in flight. It is reset
+   * lazily by `refresh()` (after a submission) or by the next `acquireToken()` that needs one.
+   */
   private settleWaiters(token: string): void {
     for (const waiter of this.waiters) {
       waiter.resolve(token);
     }
     this.waiters.clear();
-    // Tokens are single-use: hand this one out and start minting the next.
     this.token = undefined;
-    this.refresh();
+    this.spent = true;
+    this.update(this.status);
   }
 
   private failWaiters(error: Error): void {
@@ -177,7 +196,7 @@ class TurnstileManager {
       appearance: 'interaction-only',
       theme: 'light',
       'refresh-expired': 'auto',
-      size: window.innerWidth < 360 ? 'compact' : 'normal',
+      size: this.size,
       callback: token => {
         if (this.waiters.size > 0) {
           this.update('ready');
@@ -185,10 +204,12 @@ class TurnstileManager {
           return;
         }
         this.token = token;
+        this.spent = false;
         this.update('ready');
       },
       'expired-callback': () => {
         this.token = undefined;
+        this.spent = false;
         this.update('expired');
       },
       'error-callback': () => {
@@ -215,6 +236,7 @@ class TurnstileManager {
   /** Clears the current token and asks Cloudflare for a fresh one. */
   refresh(): void {
     this.token = undefined;
+    this.spent = false;
     if (this.api !== undefined && this.widgetId !== undefined) {
       this.update('verifying');
       this.api.reset(this.widgetId);
@@ -231,7 +253,6 @@ class TurnstileManager {
       return;
     }
     if (this.api === undefined) {
-      this.status = 'idle';
       this.mount(this.container);
       return;
     }
@@ -250,6 +271,9 @@ class TurnstileManager {
     }
     if (this.status === 'error' && this.container !== undefined) {
       this.retry();
+    } else if (this.spent) {
+      // The last token was used; this caller explicitly needs a new one.
+      this.refresh();
     }
     return new Promise<string>((resolve, reject) => {
       let elapsed = 0;

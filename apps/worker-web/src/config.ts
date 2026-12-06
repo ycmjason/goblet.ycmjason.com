@@ -26,6 +26,8 @@ export interface WorkerEnv {
   readonly OWNER_EMAIL?: string;
   readonly MAX_DAILY_APPLICATIONS?: string;
   readonly EMAIL_TRANSPORT?: string;
+  /** `'true'` only in `cf dev --mode development`; gates `GET /api/__dev/emails`. */
+  readonly DEV_EMAIL_PREVIEW_ENABLED?: string;
   readonly APPLY_BURST_LIMIT?: RateLimit;
   readonly APPLY_MINUTE_LIMIT?: RateLimit;
 }

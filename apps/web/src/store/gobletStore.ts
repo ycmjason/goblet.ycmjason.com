@@ -1,6 +1,11 @@
 /**
- * The single client store. Persists only the application draft (and its idempotency
- * `submissionId`) to `sessionStorage`; stage, misses, and errors are ephemeral.
+ * The single client store. Persists only the application draft (with its idempotency
+ * `submissionId`, and whether that id has been sent) to `sessionStorage`; stage, misses, and
+ * errors are ephemeral.
+ *
+ * `submissionId` rules: an identical payload retried after a network drop keeps its id (so the
+ * server can de-duplicate), but any edit after an attempt, a successful submission, or a server
+ * rejection of the id mints a fresh UUID — a spent id is never sent with different content.
  */
 import { useStore } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
@@ -28,6 +33,8 @@ export type GobletState = {
   readonly receiptEmail: string | undefined;
   /** A field to focus when the sheet next unfolds (e.g. `Your email` after a per-address limit). */
   readonly pendingFocus: FieldName | undefined;
+  /** Whether `draft.submissionId` has already gone over the wire in `POST /api/apply`. */
+  readonly submissionAttempted: boolean;
   readonly setField: <K extends EditableField>(field: K, value: Draft[K]) => void;
   readonly setStage: (stage: Stage) => void;
   readonly fold: () => void;
@@ -39,6 +46,8 @@ export type GobletState = {
   readonly submitFailed: (kind: SubmitErrorKind, fieldError?: ServerFieldError) => void;
   readonly clearServerFieldError: () => void;
   readonly clearSubmitError: () => void;
+  readonly markAttempted: () => void;
+  readonly rotateSubmissionId: () => void;
   readonly writeAnother: () => void;
 };
 
@@ -104,18 +113,46 @@ const browserSessionStorage = (): Storage | undefined =>
 
 export const DRAFT_STORAGE_KEY = 'goblet:draft';
 
-const isDraft = (value: unknown): value is Draft => {
-  if (typeof value !== 'object' || value === null) {
-    return false;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && UUID_PATTERN.test(value);
+
+const ARRANGEMENTS: readonly unknown[] = ['', 'remote', 'hybrid', 'onsite'];
+
+/**
+ * Strictly rebuilds a saved draft: every field must have the right type or the whole draft is
+ * dropped; a missing or malformed `submissionId` is replaced with a fresh UUID.
+ */
+export const restoreDraft = (value: unknown): Draft | undefined => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return undefined;
   }
   const record = value as Record<string, unknown>;
-  return (
-    ['email', 'company', 'role', 'salaryRaw', 'techStack', 'pitch', 'submissionId'].every(
-      key => typeof record[key] === 'string',
-    ) &&
-    typeof record.isRealJob === 'boolean' &&
-    ['', 'remote', 'hybrid', 'onsite'].includes(String(record.arrangement))
-  );
+  const { email, company, role, salaryRaw, techStack, pitch, isRealJob, arrangement } = record;
+  if (
+    typeof email !== 'string' ||
+    typeof company !== 'string' ||
+    typeof role !== 'string' ||
+    typeof salaryRaw !== 'string' ||
+    typeof techStack !== 'string' ||
+    typeof pitch !== 'string' ||
+    typeof isRealJob !== 'boolean' ||
+    !ARRANGEMENTS.includes(arrangement)
+  ) {
+    return undefined;
+  }
+  return {
+    email,
+    company,
+    role,
+    salaryRaw,
+    techStack,
+    pitch,
+    isRealJob,
+    arrangement: arrangement as Draft['arrangement'],
+    submissionId: isUuid(record.submissionId) ? record.submissionId : randomUuid(),
+  };
 };
 
 const resetThrowState = {
@@ -139,7 +176,21 @@ export const createGobletStore = (
         serverFieldError: undefined,
         receiptEmail: undefined,
         pendingFocus: undefined,
-        setField: (field, value) => set(state => ({ draft: { ...state.draft, [field]: value } })),
+        submissionAttempted: false,
+        setField: (field, value) =>
+          set(state => {
+            if (state.draft[field] === value) {
+              return {};
+            }
+            // An edit after an attempt is a different application: never reuse the spent id.
+            const submissionId = state.submissionAttempted
+              ? randomUuid()
+              : state.draft.submissionId;
+            return {
+              draft: { ...state.draft, [field]: value, submissionId },
+              submissionAttempted: false,
+            };
+          }),
         setStage: stage => set({ stage }),
         fold: () => set({ stage: 'throw', serverFieldError: undefined }),
         unfold: focus => set({ stage: 'form', pendingFocus: focus }),
@@ -157,6 +208,10 @@ export const createGobletStore = (
             stage: 'receipt',
             receiptEmail: email,
             submitError: undefined,
+            serverFieldError: undefined,
+            // A reload on the receipt starts blank, with an id that has never been sent.
+            draft: blankDraft(),
+            submissionAttempted: false,
             ...resetThrowState,
           }),
         submitFailed: (kind, fieldError) =>
@@ -168,6 +223,12 @@ export const createGobletStore = (
           }),
         clearServerFieldError: () => set({ serverFieldError: undefined }),
         clearSubmitError: () => set({ submitError: undefined }),
+        markAttempted: () => set({ submissionAttempted: true }),
+        rotateSubmissionId: () =>
+          set(state => ({
+            draft: { ...state.draft, submissionId: randomUuid() },
+            submissionAttempted: false,
+          })),
         writeAnother: () =>
           set({
             draft: blankDraft(),
@@ -177,16 +238,31 @@ export const createGobletStore = (
             serverFieldError: undefined,
             receiptEmail: undefined,
             pendingFocus: undefined,
+            submissionAttempted: false,
           }),
       }),
       {
         name: DRAFT_STORAGE_KEY,
-        version: 1,
+        version: 2,
         storage: createJSONStorage(() => storage),
-        partialize: state => ({ draft: state.draft }),
+        partialize: state => ({
+          draft: state.draft,
+          submissionAttempted: state.submissionAttempted,
+        }),
+        migrate: persisted => persisted,
         merge: (persisted, current) => {
-          const draft = (persisted as { draft?: unknown } | undefined)?.draft;
-          return isDraft(draft) ? { ...current, draft } : current;
+          const saved = persisted as { draft?: unknown; submissionAttempted?: unknown } | undefined;
+          const draft = restoreDraft(saved?.draft);
+          if (draft === undefined) {
+            return current;
+          }
+          const savedId = (saved?.draft as { submissionId?: unknown } | undefined)?.submissionId;
+          const keptId = isUuid(savedId);
+          return {
+            ...current,
+            draft,
+            submissionAttempted: keptId && saved?.submissionAttempted === true,
+          };
         },
       },
     ),

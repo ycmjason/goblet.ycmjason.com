@@ -172,7 +172,10 @@ export type LimitScope = 'email' | 'ip' | 'capacity';
 
 export type SubmitResult =
   | { readonly _tag: 'Inserted'; readonly application: ApplicationRecord }
-  | { readonly _tag: 'Duplicate' }
+  /** Same `submissionId` with an identical payload: idempotent replay of the stored row. */
+  | { readonly _tag: 'Duplicate'; readonly applicantEmail: string }
+  /** Same `submissionId` but edited fields: never pretend the edit was recorded. */
+  | { readonly _tag: 'SubmissionIdConflict' }
   | { readonly _tag: 'Limited'; readonly scope: LimitScope };
 
 export interface SubmitInput {
@@ -184,13 +187,45 @@ export interface SubmitInput {
   readonly maxDailyApplications: number;
 }
 
-const findIdBySubmissionId = (db: D1Database, submissionId: string) =>
+interface SubmissionFingerprintRow {
+  readonly applicant_email: string;
+  readonly applicant_email_canonical: string;
+  readonly company: string;
+  readonly role: string;
+  readonly salary_gbp: number;
+  readonly arrangement: string;
+  readonly tech_stack: string;
+  readonly pitch: string;
+  readonly is_real_job: number;
+}
+
+const findBySubmissionId = (db: D1Database, submissionId: string) =>
   d1('findBySubmissionId', () =>
     db
-      .prepare('SELECT id FROM applications WHERE submission_id = ?')
+      .prepare(
+        `SELECT applicant_email, applicant_email_canonical, company, role, salary_gbp,
+          arrangement, tech_stack, pitch, is_real_job
+        FROM applications WHERE submission_id = ?`,
+      )
       .bind(submissionId)
-      .first<{ id: string }>(),
+      .first<SubmissionFingerprintRow>(),
   );
+
+/** Compares the stored row against a replayed request on its normalized core fields. */
+export const isSameSubmission = (row: SubmissionFingerprintRow, request: ApplyRequest): boolean =>
+  row.applicant_email_canonical === canonicalizeEmailForQuota(request.email) &&
+  row.company === request.company &&
+  row.role === request.role &&
+  row.salary_gbp === request.salaryGbp &&
+  row.arrangement === request.arrangement &&
+  row.tech_stack === (request.techStack ?? '') &&
+  row.pitch === request.pitch &&
+  row.is_real_job === (request.isRealJob ? 1 : 0);
+
+const replayResult = (row: SubmissionFingerprintRow, request: ApplyRequest): SubmitResult =>
+  isSameSubmission(row, request)
+    ? { _tag: 'Duplicate', applicantEmail: row.applicant_email }
+    : { _tag: 'SubmissionIdConflict' };
 
 const isUniqueViolation = (cause: unknown): boolean =>
   cause instanceof Error && /UNIQUE constraint failed/i.test(cause.message);
@@ -236,9 +271,9 @@ export const submitApplicationAtomic = (
 ): Effect.Effect<SubmitResult, DbError> =>
   Effect.gen(function* () {
     const { request, nowMs } = input;
-    const existing = yield* findIdBySubmissionId(db, request.submissionId);
+    const existing = yield* findBySubmissionId(db, request.submissionId);
     if (existing !== null) {
-      return { _tag: 'Duplicate' } as const;
+      return replayResult(existing, request);
     }
 
     const id = crypto.randomUUID();
@@ -317,17 +352,17 @@ export const submitApplicationAtomic = (
     ).pipe(
       Effect.catchTag('DbError', error =>
         isUniqueViolation(error.cause)
-          ? findIdBySubmissionId(db, request.submissionId).pipe(
+          ? findBySubmissionId(db, request.submissionId).pipe(
               Effect.flatMap(row =>
-                row === null ? Effect.fail(error) : Effect.succeed('duplicate' as const),
+                row === null ? Effect.fail(error) : Effect.succeed(replayResult(row, request)),
               ),
             )
           : Effect.fail(error),
       ),
     );
 
-    if (batch === 'duplicate') {
-      return { _tag: 'Duplicate' } as const;
+    if (!Array.isArray(batch)) {
+      return batch;
     }
 
     if ((batch[0]?.meta.changes ?? 0) === 0) {
@@ -405,17 +440,6 @@ export const findApplicationByTokenHash = (
       decisionOutbox: outbox === null ? null : toOutbox(outbox),
     };
   });
-
-export const getOutboxRow = (
-  db: D1Database,
-  id: string,
-): Effect.Effect<OutboxRecord | null, DbError> =>
-  d1('getOutboxRow', () =>
-    db
-      .prepare(`SELECT ${OUTBOX_COLUMNS} FROM email_outbox WHERE id = ?`)
-      .bind(id)
-      .first<OutboxRow>(),
-  ).pipe(Effect.map(row => (row === null ? null : toOutbox(row))));
 
 // ---------------------------------------------------------------------------------------------
 // Decisions & resend
@@ -507,9 +531,16 @@ export const consumeResendAndRequeueAtomic = (
               AND EXISTS (
                 SELECT 1 FROM applications
                 WHERE id = ? AND resend_nonce_hash IS NOT NULL AND resend_nonce_hash = ?
+                  AND decision_token_expires_at_ms > ?
               )`,
           )
-          .bind(input.nowMs, input.applicationId, input.applicationId, input.nonceHash),
+          .bind(
+            input.nowMs,
+            input.applicationId,
+            input.applicationId,
+            input.nonceHash,
+            input.nowMs,
+          ),
         db
           .prepare(
             `UPDATE applications SET resend_nonce_hash = NULL
@@ -542,7 +573,7 @@ export const purgeExpiredIpHashes = (
 // Outbox rows & global lease
 // ---------------------------------------------------------------------------------------------
 
-export const MAX_ATTEMPTS = 4;
+export const MAX_ATTEMPTS = 6;
 
 /** Stale `sending` rows: decision mail becomes `uncertain` (ambiguous), others retry or die. */
 export const reclaimStaleSending = (
@@ -588,15 +619,16 @@ export const pickNextOutboxRow = (
 export const claimOutboxRow = (
   db: D1Database,
   id: string,
+  expectedAttempts: number,
   leaseUntilMs: number,
 ): Effect.Effect<boolean, DbError> =>
   d1('claimOutbox', () =>
     db
       .prepare(
         `UPDATE email_outbox SET status = 'sending', attempts = attempts + 1, lease_until_ms = ?
-        WHERE id = ? AND status = 'pending'`,
+        WHERE id = ? AND status = 'pending' AND attempts = ?`,
       )
-      .bind(leaseUntilMs, id)
+      .bind(leaseUntilMs, id, expectedAttempts)
       .run(),
   ).pipe(Effect.map(result => (result.meta.changes ?? 0) > 0));
 
@@ -619,38 +651,50 @@ export type OutboxUpdate =
       readonly error: string;
     };
 
+/** Identifies one claim of a row: a stale claimant can never overwrite a newer attempt. */
+export interface OutboxClaim {
+  readonly id: string;
+  readonly attempts: number;
+  readonly leaseUntilMs: number;
+}
+
+const CLAIM_FENCE = "WHERE id = ? AND status = 'sending' AND attempts = ? AND lease_until_ms = ?";
+
 export const updateOutboxRow = (
   db: D1Database,
-  id: string,
+  claim: OutboxClaim,
   update: OutboxUpdate,
-): Effect.Effect<void, DbError> => {
+): Effect.Effect<boolean, DbError> => {
+  const fence = [claim.id, claim.attempts, claim.leaseUntilMs] as const;
   let statement: D1PreparedStatement;
   if (update._tag === 'Sent') {
     statement = db
       .prepare(
         `UPDATE email_outbox SET status = 'sent', sent_at_ms = ?, provider_message_id = ?,
           lease_until_ms = NULL, last_error = NULL
-        WHERE id = ? AND status = 'sending'`,
+        ${CLAIM_FENCE}`,
       )
-      .bind(update.nowMs, update.providerMessageId, id);
+      .bind(update.nowMs, update.providerMessageId, ...fence);
   } else if (update._tag === 'Final') {
     statement = db
       .prepare(
         `UPDATE email_outbox SET status = ?, last_status_code = ?, last_error = ?,
           lease_until_ms = NULL
-        WHERE id = ? AND status = 'sending'`,
+        ${CLAIM_FENCE}`,
       )
-      .bind(update.status, update.statusCode, update.error, id);
+      .bind(update.status, update.statusCode, update.error, ...fence);
   } else {
     statement = db
       .prepare(
         `UPDATE email_outbox SET status = 'pending', next_attempt_at_ms = ?,
           last_status_code = ?, last_error = ?, lease_until_ms = NULL
-        WHERE id = ? AND status = 'sending'`,
+        ${CLAIM_FENCE}`,
       )
-      .bind(update.nextAttemptAtMs, update.statusCode, update.error, id);
+      .bind(update.nextAttemptAtMs, update.statusCode, update.error, ...fence);
   }
-  return d1('updateOutbox', () => statement.run()).pipe(Effect.asVoid);
+  return d1('updateOutbox', () => statement.run()).pipe(
+    Effect.map(result => (result.meta.changes ?? 0) > 0),
+  );
 };
 
 export interface OutboxMeta {

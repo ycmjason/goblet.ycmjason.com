@@ -63,9 +63,17 @@ describe('salaryError', () => {
     expect(salaryError('')).toBe(ERRORS.salaryEmpty);
     expect(salaryError('95000.50')).toBe(ERRORS.salaryDecimals);
     expect(salaryError('-5')).toBe(ERRORS.salaryNegative);
+    expect(salaryError('-£5')).toBe(ERRORS.salaryNegative);
     expect(salaryError('competitive')).toBe(ERRORS.salaryNotNumber);
     expect(salaryError('80-90k')).toBe(ERRORS.salaryNotNumber);
     expect(salaryError('9999999999')).toMatch(/^Enter an amount of £[\d,]+ or less\.$/);
+  });
+});
+
+describe('salaryError for zero', () => {
+  it.each(['0', '0k', '£0', '0.0', '  0  '])('asks for at least £1 when given %s', raw => {
+    expect(salaryError(raw)).toBe(ERRORS.salaryNegative);
+    expect(ERRORS.salaryNegative).toBe('Enter £1 or more.');
   });
 });
 
