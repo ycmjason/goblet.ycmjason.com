@@ -1,6 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
@@ -9,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { BURNING, MISS_GRILL_TIERS, PRACTICE, SUBMIT_ERRORS, THROW, THROW_AGAIN } from '../copy';
+import { BURNING, PRACTICE, SUBMIT_ERRORS, THROW, THROW_AGAIN } from '../copy';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { analytics } from '../lib/analytics';
 import { gobletAudio } from '../lib/audio';
@@ -44,23 +43,8 @@ const REST_TILT_Z_DEG = -2.5;
 const HIT_PAD_PX = 28;
 const PRACTICE_RESET_DELAY_MS = 380;
 const ZERO: Vec2 = { x: 0, y: 0 };
-const TOTAL_TIERS = MISS_GRILL_TIERS.length;
-const PIP_TIERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
 const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
-
-const pipBand = (pip: number): 'close' | 'mid' | 'harsh' | 'brutal' => {
-  if (pip <= 3) {
-    return 'close';
-  }
-  if (pip <= 6) {
-    return 'mid';
-  }
-  if (pip <= 9) {
-    return 'harsh';
-  }
-  return 'brutal';
-};
 
 type Phase = 'ready' | 'dragging' | 'flying' | 'returning';
 
@@ -680,24 +664,16 @@ export const ThrowStage = ({
     }
     if (practice && lastPracticeLine !== undefined) {
       return {
-        kind: 'hit' as const,
         key: `hit-${practiceHits}`,
         severity: 'hit' as const,
-        rank: PRACTICE.hitStamp(practiceStreak),
-        tag: PRACTICE.hitTag(practiceStreak),
-        distanceLabel: undefined,
         tier: undefined,
         line: lastPracticeLine,
       };
     }
     if (lastMiss !== undefined) {
       return {
-        kind: 'miss' as const,
         key: `miss-${missCount}-${lastMiss.key}`,
         severity: lastMiss.severity,
-        rank: lastMiss.rank,
-        tag: lastMiss.directionTag,
-        distanceLabel: lastMiss.distanceLabel,
         tier: lastMiss.tier,
         line: lastMiss.line,
       };
@@ -824,12 +800,12 @@ export const ThrowStage = ({
         ) : null}
       </AnimatePresence>
 
-      {/* Prominent top-centre arcade/RPG judgment callout for missed throws (both modes) & practice hits */}
+      {/* Top-centre phrase callout for missed throws (both modes) & practice hits */}
       <div
         className={
           isDesktop
-            ? 'pointer-events-none fixed top-[62px] left-1/2 z-20 w-[min(560px,82vw)] -translate-x-1/2 min-[1080px]:top-[20px] min-[1080px]:w-auto min-[1080px]:min-w-[380px] min-[1080px]:max-w-[min(600px,calc(100vw-460px))]'
-            : 'pointer-events-none fixed top-[50px] left-1/2 z-20 w-[min(92vw,372px)] -translate-x-1/2'
+            ? 'pointer-events-none fixed top-[68px] left-1/2 z-20 w-[min(620px,84vw)] -translate-x-1/2 min-[1080px]:top-[28px] min-[1080px]:max-w-[min(640px,calc(100vw-460px))]'
+            : 'pointer-events-none fixed top-[62px] left-1/2 z-20 w-[min(90vw,360px)] -translate-x-1/2'
         }
         aria-hidden="true"
       >
@@ -844,68 +820,22 @@ export const ThrowStage = ({
                   ? instantExit
                   : {
                       opacity: 0,
-                      y: -18,
-                      scale: 0.95,
+                      y: -14,
+                      scale: 0.97,
                       transition: { duration: 0.22, ease: EXIT_EASE },
                     }
               }
             >
-              <div
-                className="toss-callout"
+              <p
+                className="toss-callout m-0"
                 data-throw-reaction={isStageActive ? '' : undefined}
                 data-severity={visibleCallout.severity}
                 data-tier={
                   visibleCallout.tier === undefined ? undefined : String(visibleCallout.tier)
                 }
               >
-                <div className="toss-callout-meta">
-                  <span className="toss-callout-rank">{visibleCallout.rank}</span>
-                  <span className="toss-diamond" />
-                  <span className="toss-callout-telemetry tabular-nums">
-                    <span className="-mr-[0.14em]">{visibleCallout.tag}</span>
-                    {visibleCallout.distanceLabel !== undefined ? (
-                      <>
-                        <span className="toss-callout-dot">·</span>
-                        <span className="normal-case tracking-[0.04em]">
-                          {visibleCallout.distanceLabel}
-                        </span>
-                      </>
-                    ) : null}
-                  </span>
-                </div>
-
-                {visibleCallout.tier === undefined ? (
-                  <div className="toss-hit-rule">
-                    <span className="toss-hit-line" />
-                    <span className="toss-diamond" />
-                    <span className="toss-hit-line" />
-                  </div>
-                ) : (
-                  <div className="toss-gauge-row">
-                    <div className="toss-gauge">
-                      {PIP_TIERS.map(pip => {
-                        const active = pip <= visibleCallout.tier;
-                        const lead = pip === visibleCallout.tier;
-                        return (
-                          <span
-                            key={pip}
-                            className="toss-pip"
-                            data-band={pipBand(pip)}
-                            data-active={active ? 'true' : 'false'}
-                            data-lead={lead ? 'true' : 'false'}
-                            style={{ '--pip-i': pip } as CSSProperties}
-                          />
-                        );
-                      })}
-                    </div>
-                    <span className="toss-tier-label tabular-nums">
-                      {visibleCallout.tier}/{TOTAL_TIERS}
-                    </span>
-                  </div>
-                )}
-
-                <p className="toss-callout-line m-0">{visibleCallout.line}</p>
-              </div>
+                {visibleCallout.line}
+              </p>
             </motion.div>
           ) : null}
         </AnimatePresence>

@@ -309,206 +309,43 @@ a {
 }
 
 .toss-callout {
-  --accent: #b6dcff;
-  --border: rgb(138 194 255 / 0.42);
-  --inner-border: rgb(138 194 255 / 0.16);
-  --glow: rgb(91 180 255 / 0.22);
-  --tint-top: rgb(24 44 74 / 0.42);
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 11px 24px 12px;
+  --glow: rgb(214 178 106 / 0.22);
+  font-style: italic;
+  font-size: 28px;
+  line-height: 1.24;
   text-align: center;
-  background: linear-gradient(180deg, var(--tint-top), rgb(8 10 16 / 0.76) 56%, rgb(7 8 13 / 0.84));
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  box-shadow:
-    inset 0 1px 0 var(--accent),
-    inset 0 0 0 1px var(--border),
-    inset 0 0 0 4px rgb(8 10 15 / 0.42),
-    inset 0 0 0 5px var(--inner-border),
-    0 0 28px var(--glow),
-    0 14px 32px rgb(0 0 0 / 0.58);
+  text-wrap: balance;
+  color: #f4eee2;
+  text-shadow:
+    0 2px 6px rgb(0 0 0 / 0.96),
+    0 0 28px rgb(0 0 0 / 0.88),
+    0 0 20px var(--glow);
   animation: callout-pop 320ms cubic-bezier(0.2, 0.92, 0.24, 1) both;
 }
 
 .toss-callout[data-severity="close"] {
-  --accent: #b6dcff;
-  --border: rgb(138 194 255 / 0.44);
-  --inner-border: rgb(138 194 255 / 0.16);
-  --glow: rgb(88 178 255 / 0.22);
-  --tint-top: rgb(20 44 76 / 0.44);
+  --glow: rgb(91 180 255 / 0.32);
+  color: #edf5ff;
 }
 
 .toss-callout[data-severity="mid"] {
-  --accent: #e5c682;
-  --border: rgb(214 178 106 / 0.46);
-  --inner-border: rgb(214 178 106 / 0.16);
-  --glow: rgb(206 164 82 / 0.2);
-  --tint-top: rgb(56 44 20 / 0.42);
+  --glow: rgb(214 178 106 / 0.24);
+  color: #f4eee2;
 }
 
 .toss-callout[data-severity="harsh"] {
-  --accent: #f6a465;
-  --border: rgb(242 154 88 / 0.52);
-  --inner-border: rgb(242 154 88 / 0.18);
-  --glow: rgb(236 130 58 / 0.24);
-  --tint-top: rgb(72 36 14 / 0.48);
+  --glow: rgb(236 130 58 / 0.3);
+  color: #fae1c6;
 }
 
 .toss-callout[data-severity="brutal"] {
-  --accent: #ff8274;
-  --border: rgb(242 108 94 / 0.58);
-  --inner-border: rgb(242 108 94 / 0.22);
-  --glow: rgb(224 68 52 / 0.3);
-  --tint-top: rgb(82 22 18 / 0.54);
+  --glow: rgb(232 78 62 / 0.36);
+  color: #ffd5cf;
   animation: callout-pop-brutal 440ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
 }
 
 .toss-callout[data-severity="hit"] {
-  --accent: #ffe092;
-  --border: rgb(255 206 106 / 0.62);
-  --inner-border: rgb(255 206 106 / 0.22);
-  --glow: rgb(255 186 68 / 0.32);
-  --tint-top: rgb(86 58 14 / 0.5);
-}
-
-.toss-callout[data-severity="hit"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    110deg,
-    transparent 24%,
-    rgb(255 232 168 / 0.18) 48%,
-    transparent 72%
-  );
-  transform: translate3d(-115%, 0, 0);
-  animation: callout-sheen 760ms ease-out 80ms both;
-}
-
-.toss-callout-meta {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  color: var(--accent);
-  line-height: 1;
-}
-
-.toss-callout-rank {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
-  color: var(--accent);
-  text-shadow:
-    0 1px 2px rgb(0 0 0 / 0.95),
-    0 0 12px var(--glow);
-}
-
-.toss-callout-telemetry {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 7px;
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: #e2d8c5;
-  background: rgb(255 255 255 / 0.06);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
-}
-
-.toss-callout-dot {
-  letter-spacing: 0;
-  opacity: 0.55;
-}
-
-.toss-gauge-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.toss-gauge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
-.toss-pip {
-  width: 11px;
-  height: 4px;
-  background: rgb(225 215 196 / 0.12);
-  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.12);
-}
-
-.toss-pip[data-active="true"] {
-  --pip-color: #74baff;
-  background: var(--pip-color);
-  box-shadow: 0 0 7px color-mix(in srgb, var(--pip-color) 70%, transparent);
-  animation: pip-light 180ms ease-out calc((var(--pip-i, 1) - 1) * 16ms) both;
-}
-
-.toss-pip[data-active="true"][data-band="mid"] {
-  --pip-color: #dbb567;
-}
-
-.toss-pip[data-active="true"][data-band="harsh"] {
-  --pip-color: #f09551;
-}
-
-.toss-pip[data-active="true"][data-band="brutal"] {
-  --pip-color: #f25f50;
-}
-
-.toss-pip[data-lead="true"] {
-  transform: scaleY(1.35);
-  box-shadow: 0 0 10px var(--pip-color);
-}
-
-.toss-tier-label {
-  font-size: 9.5px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  color: rgb(226 216 197 / 0.78);
-  line-height: 1;
-}
-
-.toss-hit-rule {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 148px;
-  color: #ffe092;
-}
-
-.toss-hit-line {
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgb(255 224 146 / 0.75), transparent);
-}
-
-.toss-callout-line {
-  font-style: italic;
-  font-size: 20.5px;
-  line-height: 1.24;
-  color: #f4eee2;
-  text-wrap: balance;
-  text-shadow:
-    0 1px 3px rgb(0 0 0 / 0.96),
-    0 0 16px rgb(0 0 0 / 0.75);
-}
-
-.toss-callout[data-severity="hit"] .toss-callout-line {
+  --glow: rgb(255 190 76 / 0.38);
   color: #f8e4b6;
 }
 
@@ -551,25 +388,6 @@ a {
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes callout-sheen {
-  0% {
-    transform: translate3d(-115%, 0, 0);
-  }
-  100% {
-    transform: translate3d(115%, 0, 0);
-  }
-}
-
-@keyframes pip-light {
-  0% {
-    opacity: 0.2;
-    transform: scaleY(0.75);
-  }
-  100% {
-    opacity: 1;
   }
 }
 
@@ -1465,15 +1283,12 @@ a {
   .fallback-cup-pulse,
   .toss-callout,
   .toss-callout[data-severity="brutal"],
-  .toss-callout[data-severity="hit"]::after,
-  .toss-pip[data-active="true"],
   .practice-hud,
   .field-error,
   .paper-notice {
     animation: none;
   }
-  .fallback-ember,
-  .toss-callout[data-severity="hit"]::after {
+  .fallback-ember {
     display: none;
   }
   .hall-canvas,
@@ -1535,27 +1350,7 @@ a {
     letter-spacing: 0.14em;
   }
   .toss-callout {
-    gap: 5px;
-    padding: 9px 14px 10px;
-  }
-  .toss-callout-meta {
-    gap: 7px;
-  }
-  .toss-callout-rank {
-    font-size: 10.5px;
-    letter-spacing: 0.2em;
-  }
-  .toss-callout-telemetry {
-    font-size: 9px;
-    letter-spacing: 0.14em;
-    padding: 2px 5px;
-  }
-  .toss-pip {
-    width: 8px;
-    height: 3.5px;
-  }
-  .toss-callout-line {
-    font-size: 16.5px;
+    font-size: 22px;
     line-height: 1.24;
   }
 }
