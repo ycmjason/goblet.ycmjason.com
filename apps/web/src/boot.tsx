@@ -7,9 +7,26 @@ import { App } from './App';
 
 const container = document.getElementById('root');
 if (container !== null) {
-  createRoot(container).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
+  const root = createRoot(container);
+  if (window.location.pathname === '/sponsor-embed') {
+    document.documentElement.dataset.sponsorEmbed = '';
+    document.querySelector('meta[name="color-scheme"]')?.remove();
+    void import('./components/SponsorEmbed')
+      .then(({ SponsorEmbed }) => {
+        root.render(
+          <StrictMode>
+            <SponsorEmbed />
+          </StrictMode>,
+        );
+      })
+      .catch(() => {
+        // Leave the parent host's fallback link visible if the embed chunk failed to fetch.
+      });
+  } else {
+    root.render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+  }
 }

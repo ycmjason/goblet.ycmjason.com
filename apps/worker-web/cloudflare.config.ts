@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
       compatibilityFlags: ['nodejs_compat'],
       assets: {
         notFoundHandling: 'single-page-application',
-        runWorkerFirst: ['/api/*', '/decide/*'],
+        runWorkerFirst: ['/api/*', '/decide/*', '/sponsor-embed'],
       },
       ...(isProduction ? { domains: [PRODUCTION_DOMAIN] } : {}),
       workersDev: false,

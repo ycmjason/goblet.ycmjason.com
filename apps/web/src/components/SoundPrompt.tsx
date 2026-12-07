@@ -14,8 +14,6 @@ const SoundPromptDialog = ({
 }) => {
   const isPresent = useIsPresent();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const yesRef = useRef<HTMLButtonElement>(null);
-  const noRef = useRef<HTMLButtonElement>(null);
 
   const dismiss = (enabled: boolean, restoreFocus: boolean) => {
     if (!isPresent) {
@@ -44,22 +42,6 @@ const SoundPromptDialog = ({
         requestAnimationFrame(() => {
           document.querySelector<HTMLElement>('[data-control="bgm"]')?.focus();
         });
-        return;
-      }
-      if (event.key === 'Tab') {
-        const first = yesRef.current;
-        const last = noRef.current;
-        if (first === null || last === null) {
-          return;
-        }
-        const active = document.activeElement;
-        if (event.shiftKey && (active === first || active === headingRef.current)) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && active === last) {
-          event.preventDefault();
-          first.focus();
-        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -68,9 +50,8 @@ const SoundPromptDialog = ({
 
   return (
     <motion.div
-      className={`fixed inset-0 z-40 flex items-end justify-center overscroll-contain bg-[radial-gradient(circle_at_50%_40%,rgb(4_5_9/0.08),rgb(4_5_9/0.46)_84%)] px-5 pb-[max(78px,11vh)] min-[900px]:pb-[max(84px,11.5vh)] ${isPresent ? '' : 'pointer-events-none'}`}
+      className={`fixed inset-x-0 top-[var(--sponsor-bar-h)] bottom-0 z-30 flex items-end justify-center overscroll-contain bg-[radial-gradient(circle_at_50%_40%,rgb(4_5_9/0.08),rgb(4_5_9/0.46)_84%)] px-5 pb-[max(78px,11vh)] min-[900px]:pb-[max(84px,11.5vh)] ${isPresent ? '' : 'pointer-events-none'}`}
       role="dialog"
-      aria-modal="true"
       aria-labelledby="sound-prompt-heading"
       aria-describedby="sound-prompt-note"
       inert={!isPresent}
@@ -118,7 +99,6 @@ const SoundPromptDialog = ({
 
         <div className="mt-2.5 grid w-full grid-cols-2 gap-3">
           <button
-            ref={yesRef}
             type="button"
             className="sound-btn sound-btn-yes"
             onClick={event => dismiss(true, event.detail === 0)}
@@ -126,7 +106,6 @@ const SoundPromptDialog = ({
             {AUDIO.promptYes}
           </button>
           <button
-            ref={noRef}
             type="button"
             className="sound-btn sound-btn-no"
             onClick={event => dismiss(false, event.detail === 0)}

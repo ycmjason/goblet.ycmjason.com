@@ -25,8 +25,6 @@ export const HALL = {
 export const SPONSORS = {
   label: 'Sponsors:',
   navLabel: 'Sponsors',
-  pauseLabel: 'Pause sponsors banner',
-  playLabel: 'Play sponsors banner',
   ctaLabel: 'Advertise',
   ctaSpots: (left: number, total: number) =>
     left > 0 ? `${left}/${total} spots left` : 'Waitlist',

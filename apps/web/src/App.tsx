@@ -146,14 +146,20 @@ export const App = () => {
     }
     const trigger = sponsorTriggerRef.current;
     sponsorTriggerRef.current = null;
+    if (!soundPrompted && stage === 'arrival') {
+      return;
+    }
     requestAnimationFrame(() => {
       const target =
-        trigger !== null && trigger.isConnected && trigger.closest('[aria-hidden="true"]') === null
+        trigger !== null &&
+        trigger !== document.body &&
+        trigger.isConnected &&
+        trigger.closest('[aria-hidden="true"]') === null
           ? trigger
           : document.querySelector<HTMLElement>('[data-sponsor-cta="primary"]');
       target?.focus();
     });
-  }, []);
+  }, [soundPrompted, stage]);
 
   useEffect(() => {
     if (!showSponsorBanner && sponsorOpen) {
@@ -614,16 +620,6 @@ export const App = () => {
         </AnimatePresence>
 
         <AnimatePresence>
-          {showSponsorBanner ? (
-            <SponsorBanner
-              key="sponsor-banner"
-              reducedMotion={reducedMotion}
-              onOpenEnquiry={openSponsorEnquiry}
-            />
-          ) : null}
-        </AnimatePresence>
-
-        <AnimatePresence>
           {stage === 'arrival' ? (
             <ArrivalStage key="arrival" reducedMotion={reducedMotion} />
           ) : null}
@@ -782,6 +778,20 @@ export const App = () => {
               <ReceiptSheet isDesktop={false} />
               <UtilityLinks className="justify-center text-[10px]" />
             </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
+
+      {/* Keep the top Sponsors strip bright and clickable while the SoundPrompt sits below it;
+          only modal overlays (`SponsorModal` and `HumanCheckOverlay`) dim and inert it. */}
+      <div inert={humanCheckOpen || sponsorOpen}>
+        <AnimatePresence>
+          {showSponsorBanner ? (
+            <SponsorBanner
+              key="sponsor-banner"
+              reducedMotion={reducedMotion}
+              onOpenEnquiry={openSponsorEnquiry}
+            />
           ) : null}
         </AnimatePresence>
       </div>

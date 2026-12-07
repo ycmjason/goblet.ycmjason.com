@@ -165,6 +165,8 @@ const bannerMessageFor = (failure: SponsorSubmitFailure): string => {
 export type SponsorModalProps = {
   readonly reducedMotion: boolean;
   readonly onClose: () => void;
+  /** When embedded inside `diary.ycmjason.com`, the parent overlay paints the frosted backdrop. */
+  readonly embed?: boolean;
 };
 
 /**
@@ -174,7 +176,7 @@ export type SponsorModalProps = {
  *
  * Loaded lazily via `defineLazyStage` so `@goblet/api` and `effect` stay out of `boot`.
  */
-export const SponsorModal = ({ reducedMotion, onClose }: SponsorModalProps) => {
+export const SponsorModal = ({ reducedMotion, onClose, embed = false }: SponsorModalProps) => {
   const isPresent = useIsPresent();
   const baseId = useId();
   const id = (name: string) => `${baseId}-${name}`;
@@ -791,7 +793,7 @@ export const SponsorModal = ({ reducedMotion, onClose }: SponsorModalProps) => {
     <motion.div
       data-sponsor-modal=""
       data-sponsor-step={step}
-      className={`fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain bg-[rgba(4,5,9,0.62)] p-4 backdrop-blur-[4px] ${isPresent ? '' : 'pointer-events-none'}`}
+      className={`fixed inset-0 z-40 flex items-center justify-center overflow-y-auto overscroll-contain p-4 ${embed ? 'bg-transparent' : 'bg-[rgba(4,5,9,0.62)] backdrop-blur-[4px]'} ${isPresent ? '' : 'pointer-events-none'}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby={id('heading')}

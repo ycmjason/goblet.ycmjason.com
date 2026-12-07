@@ -459,6 +459,86 @@ const handleApi = (
   return Effect.succeed(json(404, { code: 'NotFound', message: API_MESSAGES.notFound }));
 };
 
+const SPONSOR_EMBED_ANCESTOR = 'https://diary.ycmjason.com';
+
+const buildSponsorEmbedCsp = (allowLoopback: boolean): string => {
+  const ancestors = allowLoopback
+    ? `${SPONSOR_EMBED_ANCESTOR} http://localhost:* http://127.0.0.1:* http://[::1]:*`
+    : SPONSOR_EMBED_ANCESTOR;
+  return [
+    "default-src 'self'",
+    "script-src 'self' https://challenges.cloudflare.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self' https://challenges.cloudflare.com https://*.posthog.com https://*.i.posthog.com",
+    'frame-src https://challenges.cloudflare.com',
+    `frame-ancestors ${ancestors}`,
+    "base-uri 'none'",
+    "form-action 'self'",
+  ].join('; ');
+};
+
+const handleSponsorEmbed = async (
+  request: Request,
+  env: WorkerEnv,
+  url: URL,
+): Promise<Response> => {
+  const method = request.method.toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') {
+    return json(
+      405,
+      { code: 'MethodNotAllowed', message: API_MESSAGES.methodNotAllowed },
+      { Allow: 'GET, HEAD' },
+    );
+  }
+  if (env.ASSETS === undefined) {
+    return json(404, { code: 'NotFound', message: API_MESSAGES.notFound });
+  }
+  // Fetch `/` rather than `/index.html`: Cloudflare's default `auto-trailing-slash` HTML handling
+  // redirects `/index.html` with `307 Location: /`, which would drop the embed CSP headers. Strip
+  // conditional headers so `ASSETS` always returns the full document body for rewriting.
+  const assetHeaders = new Headers(request.headers);
+  assetHeaders.delete('if-none-match');
+  assetHeaders.delete('if-modified-since');
+  const indexRequest = new Request(new URL('/', url), {
+    method,
+    headers: assetHeaders,
+  });
+  const assetResponse = await env.ASSETS.fetch(indexRequest);
+  if (assetResponse.status !== 200) {
+    return json(503, {
+      code: 'ServiceUnavailableError',
+      message: API_MESSAGES.sponsorUnavailable,
+    });
+  }
+  const headers = new Headers(assetResponse.headers);
+  headers.set('content-security-policy', buildSponsorEmbedCsp(isDevEmailPreviewAllowed(env, url)));
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('referrer-policy', 'strict-origin-when-cross-origin');
+  headers.set('permissions-policy', 'camera=(), microphone=(), geolocation=()');
+  headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains');
+  headers.set('x-robots-tag', 'noindex');
+  headers.set('cache-control', 'no-store');
+  headers.delete('location');
+  headers.delete('x-frame-options');
+  headers.delete('cross-origin-opener-policy');
+  headers.delete('content-length');
+  headers.delete('etag');
+
+  if (method === 'HEAD') {
+    return new Response(null, { status: 200, headers });
+  }
+  // Mark the document transparent before first paint so Diary's overlay never flashes dark void,
+  // and strip hall-only low-priority preloads (3D engine, paper physics) unneeded by the modal.
+  const html = (await assetResponse.text())
+    .replace('<html lang="en-GB">', '<html lang="en-GB" data-sponsor-embed="">')
+    .replace(/<meta name="color-scheme" content="dark">\s*/i, '')
+    .replace(/<link\b[^>]*rel="modulepreload"[^>]*fetchpriority="low"[^>]*>\s*/gi, '');
+  headers.set('content-type', 'text/html; charset=utf-8');
+  return new Response(html, { status: 200, headers });
+};
+
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** Dev mail previews need console transport, the explicit dev binding, AND a loopback host. */
@@ -506,6 +586,9 @@ export const createWorker = (platform: WorkerPlatform = {}) => {
             config: configResult._tag === 'Success' ? configResult.success : null,
           }),
         );
+      }
+      if (url.pathname === '/sponsor-embed') {
+        return handleSponsorEmbed(request, env, url);
       }
       if (env.ASSETS !== undefined) {
         return env.ASSETS.fetch(request);

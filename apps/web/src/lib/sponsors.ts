@@ -38,7 +38,7 @@ export const SPONSOR_LIST: readonly Sponsor[] = [
   },
   {
     id: 'ace-it-liuk',
-    name: 'Ace It: Life in the UK',
+    name: 'Ace It: Life in the UK Test',
     icon: aceitIcon,
     iconKind: 'tile',
     href: 'https://fishball.app/#apps',

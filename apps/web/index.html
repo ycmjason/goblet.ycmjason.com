@@ -21,6 +21,11 @@
       margin: 0;
       background: #08090d;
     }
+    html[data-sponsor-embed],
+    html[data-sponsor-embed] body {
+      background: transparent;
+      color-scheme: normal;
+    }
     #hall-shell {
       --shell-x: 50vw;
       --shell-y: 42.5dvh;
@@ -97,6 +102,9 @@
     html[data-renderer="fallback"] #hall-shell .shell-ember,
     html[data-stage]:not([data-stage="arrival"]) #hall-shell .shell-ember {
       animation-play-state: paused;
+    }
+    html[data-sponsor-embed] #hall-shell {
+      display: none;
     }
     @media (prefers-reduced-motion: reduce) {
       #hall-shell .shell-ember {

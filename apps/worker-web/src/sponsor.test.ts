@@ -213,4 +213,76 @@ describe('POST /api/sponsor', () => {
       reason: 'unavailable',
     });
   });
+
+  it('serves GET /sponsor-embed from `/` (never redirecting /index.html), strips hall preloads, and restricts frame-ancestors', async () => {
+    const rawHtml = [
+      '<!doctype html><html lang="en-GB"><head>',
+      '<meta name="color-scheme" content="dark">',
+      '<link rel="modulepreload" crossorigin href="/assets/boot-abc.js">',
+      '<link rel="modulepreload" crossorigin href="/assets/gobletEngine-abc.js" fetchpriority="low">',
+      '</head><body></body></html>',
+    ].join('');
+    const seenPaths: string[] = [];
+    const seenIfNoneMatch: (string | null)[] = [];
+    const harness = makeHarness({
+      ASSETS: {
+        fetch: async (input: RequestInfo | URL) => {
+          const req = input instanceof Request ? input : new Request(input);
+          const reqUrl = new URL(req.url);
+          seenPaths.push(reqUrl.pathname);
+          seenIfNoneMatch.push(req.headers.get('if-none-match'));
+          // Mirror Cloudflare Workers Static Assets default `auto-trailing-slash` redirect.
+          if (reqUrl.pathname === '/index.html') {
+            return new Response(null, { status: 307, headers: { location: '/' } });
+          }
+          return new Response(rawHtml, {
+            headers: {
+              'content-type': 'text/html; charset=utf-8',
+              'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+              'x-frame-options': 'DENY',
+            },
+          });
+        },
+      } as unknown as Fetcher,
+    });
+    const response = await callWorker(
+      harness,
+      new Request(`${TEST_ORIGIN}/sponsor-embed`, {
+        headers: { 'if-none-match': '"stale-etag"' },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(seenPaths).toEqual(['/']);
+    expect(seenIfNoneMatch).toEqual([null]);
+    const csp = response.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain('frame-ancestors https://diary.ycmjason.com;');
+    expect(csp).not.toContain("frame-ancestors 'none'");
+    expect(response.headers.get('x-frame-options')).toBeNull();
+    expect(response.headers.get('x-robots-tag')).toBe('noindex');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const html = await response.text();
+    expect(html).toContain('<html lang="en-GB" data-sponsor-embed="">');
+    expect(html).not.toContain('name="color-scheme"');
+    expect(html).toContain('/assets/boot-abc.js');
+    expect(html).not.toContain('gobletEngine-abc.js');
+
+    const redirectHarness = makeHarness({
+      ASSETS: {
+        fetch: async () => new Response(null, { status: 307, headers: { location: '/' } }),
+      } as unknown as Fetcher,
+    });
+    const redirectFallback = await callWorker(
+      redirectHarness,
+      new Request(`${TEST_ORIGIN}/sponsor-embed`),
+    );
+    expect(redirectFallback.status).toBe(503);
+    expect(redirectFallback.headers.get('location')).toBeNull();
+
+    const badMethod = await callWorker(
+      harness,
+      new Request(`${TEST_ORIGIN}/sponsor-embed`, { method: 'POST' }),
+    );
+    expect(badMethod.status).toBe(405);
+    expect(badMethod.headers.get('allow')).toBe('GET, HEAD');
+  });
 });

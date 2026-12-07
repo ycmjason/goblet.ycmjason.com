@@ -1,5 +1,5 @@
 import { motion, useIsPresent } from 'motion/react';
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import { SPONSORS } from '../copy';
 import { analytics } from '../lib/analytics';
 import {
@@ -17,19 +17,6 @@ const VISIT_SPONSORS: readonly Sponsor[] = shuffleSponsors(SPONSOR_LIST);
 
 const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
 const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
-
-const PauseGlyph = () => (
-  <svg viewBox="0 0 12 12" width="11" height="11" fill="currentColor" aria-hidden="true">
-    <rect x="2.2" y="2" width="2.5" height="8" rx="0.6" />
-    <rect x="7.3" y="2" width="2.5" height="8" rx="0.6" />
-  </svg>
-);
-
-const PlayGlyph = () => (
-  <svg viewBox="0 0 12 12" width="11" height="11" fill="currentColor" aria-hidden="true">
-    <path d="M3 2.1v7.8a.5.5 0 0 0 .76.43l6.4-3.9a.5.5 0 0 0 0-.86l-6.4-3.9A.5.5 0 0 0 3 2.1Z" />
-  </svg>
-);
 
 const MegaphoneGlyph = () => (
   <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
@@ -75,9 +62,7 @@ const SponsorRun = ({
             <span className="sponsor-name">{sponsor.name}</span>
           </a>
         </li>
-        <li aria-hidden="true" className="sponsor-sep">
-          ·
-        </li>
+        <li aria-hidden="true" className="sponsor-sep" />
       </Fragment>
     ))}
     <li>
@@ -98,9 +83,7 @@ const SponsorRun = ({
         </span>
       </button>
     </li>
-    <li aria-hidden="true" className="sponsor-sep">
-      ·
-    </li>
+    <li aria-hidden="true" className="sponsor-sep" />
   </ul>
 );
 
@@ -110,8 +93,8 @@ const SponsorRun = ({
  *
  * Renders two identical halves (two full runs per half so ultra-wide screens never show a gap).
  * Only the first run participates in the accessibility tree and keyboard Tab order. Motion opts in
- * via `@media (prefers-reduced-motion: no-preference)`, pauses on hover/focus, and exposes an
- * explicit Pause/Play toggle (WCAG 2.2.2).
+ * via `@media (prefers-reduced-motion: no-preference)`, pauses on hover, and flattens into a
+ * scrollable primary run during keyboard `:focus-visible` navigation.
  */
 export const SponsorBanner = ({
   reducedMotion = false,
@@ -121,7 +104,6 @@ export const SponsorBanner = ({
   readonly onOpenEnquiry: () => void;
 }) => {
   const isPresent = useIsPresent();
-  const [paused, setPaused] = useState(false);
   const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
 
   const handleSelect = (sponsor: SponsorId) => {
@@ -141,7 +123,6 @@ export const SponsorBanner = ({
       aria-label={SPONSORS.navLabel}
       inert={!isPresent}
       data-sponsor-banner=""
-      data-paused={paused ? 'true' : 'false'}
       className={`sponsor-bar ${isPresent ? 'pointer-events-auto' : 'pointer-events-none'}`}
       initial={reducedMotion ? false : { opacity: 0, y: -12 }}
       animate={{
@@ -189,15 +170,6 @@ export const SponsorBanner = ({
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          className="sponsor-toggle"
-          aria-label={paused ? SPONSORS.playLabel : SPONSORS.pauseLabel}
-          title={paused ? SPONSORS.playLabel : SPONSORS.pauseLabel}
-          onClick={() => setPaused(current => !current)}
-        >
-          {paused ? <PlayGlyph /> : <PauseGlyph />}
-        </button>
       </div>
     </motion.aside>
   );
