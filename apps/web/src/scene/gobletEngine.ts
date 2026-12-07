@@ -183,9 +183,9 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   let orbitDistScaleGoal = 1;
   let arrivalSway = 1;
   let currentFov = mode === 'aiming' ? AIMING_FOV : BASE_FOV;
-  let idleOutline = false;
+  let idleOutline = mode === 'arrival';
   let hovered = false;
-  let outlineLevel = 0;
+  let outlineLevel = mode === 'arrival' ? 0.96 : 0;
   let interacted = false;
 
   // Pointer tracking for orbit drag, 2-finger pinch zoom, and click-vs-drag.
@@ -706,16 +706,14 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
         time + IDLE_FLARE_MIN_GAP_S + Math.random() * (IDLE_FLARE_MAX_GAP_S - IDLE_FLARE_MIN_GAP_S);
     }
 
-    // Cup-only silhouette outline glow:
-    // - Desktop / fine pointer: un-outlined at rest (`0`), fades crisply to `1` on hover.
-    // - Mobile / coarse pointer: un-outlined initially (`0`); once `idleOutline` activates 3s after
-    //   first 3D interaction, softly breathes the exact same cup outline glow (`0.78..1.0`).
+    // Cup-only silhouette outline glow in `arrival`: always softly breathing (`0.82..1.10`) so
+    // the Goblet reads immediately as clickable on both desktop and mobile, surging brightly on hover.
     let outlineGoal = 0;
     if (mode === 'arrival') {
       if (hovered) {
-        outlineGoal = 1;
+        outlineGoal = 1.38;
       } else if (idleOutline) {
-        outlineGoal = 0.84 + 0.16 * Math.sin(time * 2.4);
+        outlineGoal = 0.96 + 0.14 * Math.sin(time * 2.2);
       }
     }
     outlineLevel = approach(outlineLevel, outlineGoal, outlineGoal > outlineLevel ? 9.5 : 7.5, dt);

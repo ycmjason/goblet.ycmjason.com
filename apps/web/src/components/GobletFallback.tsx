@@ -463,8 +463,8 @@ export const GobletFallback = memo(
               d={silhouette}
               fill="none"
               stroke="url(#fb-cup-outline)"
-              strokeWidth="12"
-              strokeOpacity="0.48"
+              strokeWidth={hovered ? 18 : 15}
+              strokeOpacity={hovered ? 0.78 : 0.62}
               strokeLinejoin="round"
               filter="url(#fb-outline-glow)"
             />
@@ -472,8 +472,8 @@ export const GobletFallback = memo(
               d={silhouette}
               fill="none"
               stroke="url(#fb-cup-outline)"
-              strokeWidth="5.2"
-              strokeOpacity="0.92"
+              strokeWidth={hovered ? 6.6 : 5.8}
+              strokeOpacity="0.96"
               strokeLinejoin="round"
             />
           </g>

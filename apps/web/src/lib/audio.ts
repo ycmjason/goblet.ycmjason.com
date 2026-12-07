@@ -195,6 +195,30 @@ const getAudioContextConstructor = (): AudioContextConstructor | undefined =>
     ? window.AudioContext
     : undefined;
 
+type AudioSessionLike = {
+  type: 'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
+};
+
+/**
+ * Sets Safari's W3C Audio Session type (`playback` while audible so explicit "Sound on? Yes" taps
+ * play on iPhone even with the physical silent switch enabled; `ambient` once muted).
+ */
+const setIosAudioSessionType = (type: 'playback' | 'ambient'): void => {
+  if (typeof navigator === 'undefined') {
+    return;
+  }
+  const session = (navigator as Navigator & { readonly audioSession?: AudioSessionLike })
+    .audioSession;
+  if (session === undefined) {
+    return;
+  }
+  try {
+    session.type = type;
+  } catch {
+    // Ignore read-only or unsupported audioSession implementations.
+  }
+};
+
 /** Fast deterministic PRNG so pre-computed noise loops stay consistent and lightweight. */
 const mulberry32 = (seed: number): (() => number) => {
   let state = seed >>> 0;
@@ -988,6 +1012,7 @@ export const createGobletAudio = (bgmUrl: string): GobletAudio => {
       sfxMuted = nextSfxMuted;
 
       if (bgmMuted && sfxMuted) {
+        setIosAudioSessionType('ambient');
         if (graph !== undefined) {
           fadeOutBgm();
           smoothParam(graph.sfxGain.gain, 0, graph.ctx.currentTime, MUTE_RAMP_S / 3);
@@ -997,6 +1022,7 @@ export const createGobletAudio = (bgmUrl: string): GobletAudio => {
         return;
       }
 
+      setIosAudioSessionType('playback');
       const g = ensureGraph();
       if (g === undefined) {
         return;
@@ -1247,6 +1273,7 @@ export const createGobletAudio = (bgmUrl: string): GobletAudio => {
 
     dispose: () => {
       disposed = true;
+      setIosAudioSessionType('ambient');
       bgmGeneration += 1;
       bgmStopTimer = clearTimer(bgmStopTimer);
       suspendTimer = clearTimer(suspendTimer);

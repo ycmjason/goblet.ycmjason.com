@@ -397,7 +397,7 @@ void main() {
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   float dist = length(cameraPosition - worldPos.xyz);
   float distScale = clamp(dist / 16.5, 0.52, 1.55);
-  float grow = uThickness * distScale * (0.55 + 0.45 * uOutline) * aTipFade;
+  float grow = uThickness * distScale * (0.62 + 0.38 * clamp(uOutline, 0.0, 1.38)) * aTipFade;
   vec3 extruded = position + normalize(normal) * grow;
   vHeight = clamp((position.y - 2.24) / 3.58, 0.0, 1.0);
   vFade = aTipFade;
@@ -409,17 +409,20 @@ const CUP_OUTLINE_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform float uOutline;
 uniform float uOpacity;
+uniform float uTime;
 varying float vHeight;
 varying float vFade;
 void main() {
-  vec3 gilt = vec3(1.25, 0.9, 0.34);
-  vec3 flameTint = vec3(0.5, 0.95, 1.5);
-  vec3 colour = mix(gilt, flameTint, smoothstep(0.58, 1.0, vHeight) * 0.55);
+  vec3 gilt = vec3(1.52, 1.1, 0.44);
+  vec3 flameTint = vec3(0.58, 1.12, 1.82);
+  float shimmer = 0.9 + 0.16 * sin(vHeight * 8.5 - uTime * 2.6);
+  vec3 colour = mix(gilt, flameTint, smoothstep(0.54, 1.0, vHeight) * 0.58) * shimmer;
+  float boost = 0.82 + 0.28 * max(uOutline - 1.0, 0.0);
   float alpha = clamp(uOutline * uOpacity * vFade, 0.0, 1.0);
   if (alpha <= 0.002) {
     discard;
   }
-  gl_FragColor = vec4(colour * alpha, alpha);
+  gl_FragColor = vec4(colour * boost * alpha, alpha);
 }
 `;
 
@@ -440,16 +443,18 @@ void main() {
 const CUP_FRESNEL_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform float uOutline;
+uniform float uTime;
 varying vec3 vNormalWorld;
 varying vec3 vViewDir;
 varying float vHeight;
 void main() {
   float ndotv = clamp(abs(dot(normalize(vNormalWorld), normalize(vViewDir))), 0.0, 1.0);
-  float rim = pow(1.0 - ndotv, 2.8);
-  vec3 gilt = vec3(1.2, 0.86, 0.34);
-  vec3 flameTint = vec3(0.45, 0.9, 1.4);
-  vec3 colour = mix(gilt, flameTint, smoothstep(0.55, 1.0, vHeight) * 0.55);
-  float alpha = rim * uOutline * 0.5;
+  float rim = pow(1.0 - ndotv, 2.5);
+  float shimmer = 0.92 + 0.14 * sin(vHeight * 8.5 - uTime * 2.6);
+  vec3 gilt = vec3(1.38, 0.98, 0.4);
+  vec3 flameTint = vec3(0.52, 1.02, 1.65);
+  vec3 colour = mix(gilt, flameTint, smoothstep(0.52, 1.0, vHeight) * 0.58) * shimmer;
+  float alpha = clamp(rim * uOutline * 0.58, 0.0, 1.0);
   gl_FragColor = vec4(colour * alpha, alpha);
 }
 `;
@@ -558,6 +563,7 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
 
   // Game-style cup-only silhouette outline glow (crisp inner hull + soft halo + subtle Fresnel rim).
   const outlineUniform = { value: 0 };
+  const outlineTimeUniform = { value: 0 };
   const outlineGeo = track(buildCupOutlineGeometry());
   const outlineInner = new Mesh(
     outlineGeo,
@@ -567,8 +573,9 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
         fragmentShader: CUP_OUTLINE_FRAGMENT,
         uniforms: {
           uOutline: outlineUniform,
-          uThickness: { value: 0.036 },
-          uOpacity: { value: 0.94 },
+          uThickness: { value: 0.044 },
+          uOpacity: { value: 0.96 },
+          uTime: outlineTimeUniform,
         },
         side: BackSide,
         transparent: true,
@@ -585,8 +592,9 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
         fragmentShader: CUP_OUTLINE_FRAGMENT,
         uniforms: {
           uOutline: outlineUniform,
-          uThickness: { value: 0.094 },
-          uOpacity: { value: 0.3 },
+          uThickness: { value: 0.12 },
+          uOpacity: { value: 0.44 },
+          uTime: outlineTimeUniform,
         },
         side: BackSide,
         transparent: true,
@@ -602,7 +610,7 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
       new ShaderMaterial({
         vertexShader: CUP_FRESNEL_VERTEX,
         fragmentShader: CUP_FRESNEL_FRAGMENT,
-        uniforms: { uOutline: outlineUniform },
+        uniforms: { uOutline: outlineUniform, uTime: outlineTimeUniform },
         side: FrontSide,
         transparent: true,
         premultipliedAlpha: true,
@@ -703,6 +711,7 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
     hitProxy,
     update: (frame, outline) => {
       outlineUniform.value = outline;
+      outlineTimeUniform.value = frame.time;
       const showOutline = outline > 0.004;
       for (const mesh of outlineMeshes) {
         mesh.visible = showOutline;

@@ -22,11 +22,7 @@ import { SponsorBanner } from './components/SponsorBanner';
 import { defineLazyStage, LazyStage } from './components/StageBoundary';
 import { TurnstileHost } from './components/TurnstileHost';
 import { useHumanCheckOpen } from './hooks/useHumanCheckOpen';
-import {
-  COARSE_POINTER_QUERY,
-  useMediaQuery,
-  usePrefersReducedMotion,
-} from './hooks/useMediaQuery';
+import { usePrefersReducedMotion } from './hooks/useMediaQuery';
 import { useViewport } from './hooks/useViewport';
 import { analytics } from './lib/analytics';
 import { gobletAudio } from './lib/audio';
@@ -56,8 +52,6 @@ const ENGINE_MODE: Readonly<Record<Stage, EngineMode>> = {
   receipt: 'receipt',
 };
 
-/** Delay after first 3D orbit/zoom on mobile before showing the breathing cup outline glow. */
-const MOBILE_OUTLINE_DELAY_MS = 3_000;
 const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
 const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
 
@@ -106,18 +100,16 @@ export const App = () => {
   const sfxMuted = useAudio(state => state.sfxMuted);
   const { width, height } = useViewport();
   const isDesktop = width >= DESKTOP_MIN_WIDTH;
-  const coarse = useMediaQuery(COARSE_POINTER_QUERY);
   const reducedMotion = usePrefersReducedMotion();
   const [renderer, setRenderer] = useState<HallRenderer>(() => initialHallRenderer(reducedMotion));
   const [webglUnavailable, setWebglUnavailable] = useState(false);
-  const [idleOutline, setIdleOutline] = useState(false);
+  const idleOutline = stage === 'arrival';
   const [fallbackWarm, setFallbackWarm] = useState(false);
   const [sheetLoaded, setSheetLoaded] = useState(() => applicationStage.getCached() !== undefined);
   const [sponsorOpen, setSponsorOpen] = useState(hasSponsorQueryParam);
   const sponsorTriggerRef = useRef<HTMLElement | null>(null);
   const onSheetReady = useCallback(() => setSheetLoaded(true), []);
   const engineRef = useRef<GobletEngine | undefined>(undefined);
-  const outlineTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const warmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const foldOriginRef = useRef<FoldOriginRect | undefined>(undefined);
   const humanCheckOpen = useHumanCheckOpen();
@@ -170,7 +162,6 @@ export const App = () => {
   const layout = useMemo(() => computeHallLayout(width, height, stage), [width, height, stage]);
   const warm = stage === 'burning' || fallbackWarm;
   const useWebgl = !reducedMotion && !webglUnavailable;
-  const isMobileLike = !isDesktop || coarse;
   // Latches: once deferred work has started it stays started (the Turnstile widget mounts once).
   const [deferredStarted, setDeferredStarted] = useState(false);
   const deferredDue = isDeferredWorkDue(renderer, stage);
@@ -213,22 +204,6 @@ export const App = () => {
       delete root.dataset.stage;
     };
   }, [renderer, stage]);
-
-  const clearOutlineTimer = useCallback(() => {
-    if (outlineTimerRef.current !== undefined) {
-      clearTimeout(outlineTimerRef.current);
-      outlineTimerRef.current = undefined;
-    }
-  }, []);
-
-  // Reset the post-interaction mobile outline timer whenever leaving arrival or changing mode.
-  useEffect(() => {
-    if (stage !== 'arrival' || !isMobileLike) {
-      clearOutlineTimer();
-      setIdleOutline(false);
-    }
-    return clearOutlineTimer;
-  }, [stage, isMobileLike, clearOutlineTimer]);
 
   // Allow pressing Escape in `form` (or while `FoldTransition` is still loading) to step back.
   useEffect(() => {
@@ -334,25 +309,10 @@ export const App = () => {
     if (gobletStore.getState().stage !== 'arrival') {
       return;
     }
-    clearOutlineTimer();
-    setIdleOutline(false);
     gobletStore.getState().setStage('form');
-  }, [clearOutlineTimer]);
+  }, []);
 
-  const onArrivalInteract = useCallback(() => {
-    if (gobletStore.getState().stage !== 'arrival' || !isMobileLike) {
-      return;
-    }
-    if (outlineTimerRef.current !== undefined || idleOutline) {
-      return;
-    }
-    outlineTimerRef.current = setTimeout(() => {
-      outlineTimerRef.current = undefined;
-      if (gobletStore.getState().stage === 'arrival') {
-        setIdleOutline(true);
-      }
-    }, MOBILE_OUTLINE_DELAY_MS);
-  }, [isMobileLike, idleOutline]);
+  const onArrivalInteract = useCallback(() => {}, []);
 
   const onRequestFold = useCallback(
     (rect: FoldOriginRect | undefined) => {
