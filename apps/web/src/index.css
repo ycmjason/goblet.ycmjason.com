@@ -749,6 +749,48 @@ a {
   font-weight: 500;
 }
 
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  border-radius: 2px;
+  color: var(--color-ink-faded);
+  transition:
+    color 160ms ease,
+    background-color 160ms ease;
+}
+
+.sheet-close:hover {
+  color: var(--color-ink);
+  background-color: rgb(31 25 20 / 0.08);
+}
+
+.hall-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  border-radius: 2px;
+  color: var(--color-pencil-light);
+  transition:
+    color 160ms ease,
+    background-color 160ms ease;
+}
+
+.hall-close:hover {
+  color: var(--color-page);
+  background-color: rgb(239 231 213 / 0.09);
+}
+
+.sheet-section {
+  border-top: 1px solid rgb(31 25 20 / 0.11);
+}
+
 .field-label {
   display: flex;
   justify-content: space-between;
@@ -772,11 +814,11 @@ a {
 
 .ink-line {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   border-bottom: 1px solid rgb(31 25 20 / 0.4);
-  min-height: 38px;
-  padding-top: 2px;
+  min-height: 36px;
+  padding-top: 1px;
   transition: border-color 160ms ease;
 }
 
@@ -1312,6 +1354,8 @@ a {
   .whisper a,
   .utility a:any-link,
   .paper-ctl:not(:disabled) > span,
+  .sheet-close,
+  .hall-close,
   .combo-trigger,
   .combo-option,
   .sound-btn,
@@ -1324,16 +1368,38 @@ a {
 
 /* Desktop: the whole application fits a 1440 x 900 hall; the pointer is precise. */
 @media (min-width: 900px) {
-  .ink-radio,
+  .ink-radio {
+    min-height: 28px;
+  }
   .ink-check {
-    min-height: 32px;
+    min-height: 28px;
   }
   .ink-line {
-    min-height: 34px;
+    min-height: 31px;
+  }
+  .ink-input {
+    line-height: 1.42;
+  }
+  .ink-pitch {
+    line-height: 27px;
+    background-image: repeating-linear-gradient(
+      180deg,
+      transparent 0 26px,
+      rgb(31 25 20 / 0.15) 26px 27px
+    );
+  }
+  .radios {
+    margin-top: 3px;
   }
   .field-help,
   .field-error {
     margin-top: 2px;
+    font-size: 13px;
+    line-height: 1.32;
+  }
+  .combo-trigger {
+    width: 26px;
+    height: 26px;
   }
   .combo-menu {
     max-height: 292px;

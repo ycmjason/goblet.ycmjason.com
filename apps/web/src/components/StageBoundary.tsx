@@ -5,11 +5,64 @@ import {
   lazy,
   type ReactNode,
   Suspense,
-  useMemo,
+  useLayoutEffect,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { STAGE_LOAD_ERROR } from '../copy';
+
+export type LazyStageHandle<P extends object> = {
+  /** Preloads the chunk and stores its component so mounting renders without suspending. */
+  readonly prefetch: () => void;
+  /** Returns the resolved component synchronously once loaded, else `undefined`. */
+  readonly getCached: () => ComponentType<P> | undefined;
+  /** Returns a `React.lazy` component cached per retry `attempt`. */
+  readonly getLazy: (attempt: number) => ComponentType<P>;
+};
+
+/**
+ * Wraps a dynamic stage `import()` so prefetching caches the resolved component synchronously at
+ * module scope (preventing `Suspense` blank-frame flashes on every open), while still allowing
+ * `StageErrorBoundary` retries to create a fresh `React.lazy` instance after a rejection.
+ */
+export const defineLazyStage = <P extends object>(
+  importer: () => Promise<ComponentType<P>>,
+): LazyStageHandle<P> => {
+  let cached: ComponentType<P> | undefined;
+  let lazyEntry: { readonly attempt: number; readonly component: ComponentType<P> } | undefined;
+
+  const load = () =>
+    importer().then(component => {
+      cached = component;
+      return { default: component };
+    });
+
+  return {
+    prefetch: () => {
+      if (cached !== undefined) {
+        return;
+      }
+      load().then(
+        () => undefined,
+        () => undefined,
+      );
+    },
+    getCached: () => cached,
+    getLazy: attempt => {
+      if (lazyEntry === undefined || lazyEntry.attempt !== attempt) {
+        lazyEntry = { attempt, component: lazy(load) };
+      }
+      return lazyEntry.component;
+    },
+  };
+};
+
+const NotifyMounted = ({ onReady }: { readonly onReady: () => void }) => {
+  useLayoutEffect(() => {
+    onReady();
+  }, [onReady]);
+  return null;
+};
 
 type BoundaryProps = {
   readonly onRetry: () => void;
@@ -90,33 +143,49 @@ class StageErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 /**
  * Renders a lazily loaded stage behind `Suspense` and an error boundary with retry + reload
  * recovery, so a transient offline blip or post-deploy stale chunk never unmounts the hall or
- * discards the visitor's in-memory application draft.
+ * discards the visitor's in-memory application draft. Already-prefetched chunks render
+ * synchronously with no suspension frame; `onReady` fires before paint once an uncached chunk
+ * commits so parent entrance transitions do not expire while empty.
  */
 export const LazyStage = <P extends object>({
-  loader,
+  stage,
   props,
   onBack,
+  onReady,
   wrap,
 }: {
-  readonly loader: () => Promise<{ readonly default: ComponentType<P> }>;
+  readonly stage: LazyStageHandle<P>;
   readonly props: P;
   readonly onBack?: () => void;
+  readonly onReady?: () => void;
   readonly wrap?: (node: ReactNode) => ReactNode;
 }) => {
   const [attempt, setAttempt] = useState(0);
-  // Recreate `React.lazy` on retry because it caches rejected promises per instance.
-  const LazyComponent = useMemo(() => {
-    void attempt;
-    return lazy(loader);
-  }, [loader, attempt]);
-  const element = <LazyComponent {...props} />;
+  const Cached = stage.getCached();
+  const renderNode = (node: ReactNode) => (wrap === undefined ? node : wrap(node));
 
+  if (Cached !== undefined) {
+    return (
+      <StageErrorBoundary
+        onRetry={() => setAttempt(count => count + 1)}
+        {...(onBack === undefined ? {} : { onBack })}
+      >
+        {renderNode(<Cached {...props} />)}
+        {onReady === undefined ? null : <NotifyMounted onReady={onReady} />}
+      </StageErrorBoundary>
+    );
+  }
+
+  const LazyComponent = stage.getLazy(attempt);
   return (
     <StageErrorBoundary
       onRetry={() => setAttempt(count => count + 1)}
       {...(onBack === undefined ? {} : { onBack })}
     >
-      <Suspense fallback={null}>{wrap === undefined ? element : wrap(element)}</Suspense>
+      <Suspense fallback={null}>
+        {renderNode(<LazyComponent {...props} />)}
+        {onReady === undefined ? null : <NotifyMounted onReady={onReady} />}
+      </Suspense>
     </StageErrorBoundary>
   );
 };

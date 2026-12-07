@@ -1,8 +1,65 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#0b0c10"/>
-  <path d="M32 6c6 9 11 14 10 21-1 5-5 8-10 8s-9-3-10-8c-1-7 4-12 10-21z" fill="#4aa8ff"/>
-  <path d="M32 15c3 5 5 8 4 12-1 3-2 4-4 4s-3-1-4-4c-1-4 1-7 4-12z" fill="#e6f5ff"/>
-  <path d="M18 33h28l-4 12c-2 4-5 6-10 6s-8-2-10-6l-4-12z" fill="#2c2319" stroke="#b9974d" stroke-width="2"/>
-  <rect x="28" y="50" width="8" height="5" fill="#2c2319" stroke="#b9974d" stroke-width="1.5"/>
-  <rect x="22" y="55" width="20" height="4" rx="1" fill="#3a332a" stroke="#b9974d" stroke-width="1.5"/>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="34%" r="72%">
+      <stop offset="0%" stop-color="#13203d"/>
+      <stop offset="55%" stop-color="#0b0e18"/>
+      <stop offset="100%" stop-color="#05060a"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="32%" r="36%">
+      <stop offset="0%" stop-color="#48b8ff" stop-opacity="0.58"/>
+      <stop offset="52%" stop-color="#1e6cff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1e6cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flameOuter" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#2272ff"/>
+      <stop offset="55%" stop-color="#3eb2ff"/>
+      <stop offset="100%" stop-color="#8ae2ff"/>
+    </linearGradient>
+    <linearGradient id="flameCore" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#8ce2ff"/>
+      <stop offset="48%" stop-color="#def6ff"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="wood" x1="12%" y1="0%" x2="88%" y2="0%">
+      <stop offset="0%" stop-color="#0c0805"/>
+      <stop offset="28%" stop-color="#2d1c10"/>
+      <stop offset="52%" stop-color="#432a18"/>
+      <stop offset="76%" stop-color="#24160d"/>
+      <stop offset="100%" stop-color="#090604"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8b6930"/>
+      <stop offset="50%" stop-color="#e3c072"/>
+      <stop offset="100%" stop-color="#8b6930"/>
+    </linearGradient>
+    <linearGradient id="runeGlow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7c5d28" stop-opacity="0.6"/>
+      <stop offset="50%" stop-color="#7cd4ff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#7c5d28" stop-opacity="0.6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="12.5" fill="none" stroke="#c8a55a" stroke-opacity="0.28" stroke-width="1"/>
+  <circle cx="32" cy="21" r="23" fill="url(#halo)"/>
+
+  <!-- Volumetric cobalt-to-white flame + spark glints -->
+  <path d="M32 5.5c4.5 7.2 11.2 12.2 10.6 19.6-.5 5.4-4.6 8.4-10.6 8.4s-10.1-3-10.6-8.4c-.4-4.8 2.4-8.8 5.2-12.4.1 2.2 1.2 3.3 1.2 3.3C28 11.5 29.8 8.4 32 5.5z" fill="url(#flameOuter)"/>
+  <path d="M32 13.5c2.9 4.5 6.4 8 5.8 13-.4 3.4-2.6 5.5-5.8 5.5s-5.4-2.1-5.8-5.5c-.6-5 2.9-8.5 5.8-13z" fill="url(#flameCore)"/>
+  <circle cx="25.5" cy="11.5" r="1.2" fill="#9de5ff" opacity="0.85"/>
+  <circle cx="39" cy="9.5" r="1" fill="#d9f4ff" opacity="0.8"/>
+
+  <!-- Sculpted wooden Goblet silhouette -->
+  <ellipse cx="32" cy="31" rx="14" ry="3.2" fill="#9ce6ff" opacity="0.9"/>
+  <path d="M18 31c.7 8.4 4.1 15 10.1 17.5 1.1.5 1.5 1.1 1.5 2.1 0 1.4-1.5 2-1.5 3.1 0 1 1 1.5 1 2.1-.6 1-4.8 1.7-8.1 2.8v1.9h22v-1.9c-3.3-1.1-7.5-1.8-8.1-2.8 0-.6 1-1.1 1-2.1 0-1.1-1.5-1.7-1.5-3.1 0-1 .4-1.6 1.5-2.1C41.9 46 45.3 39.4 46 31H18z" fill="url(#wood)"/>
+
+  <!-- Rim & glowing rune band -->
+  <path d="M18 31c0 1.9 6.3 3.4 14 3.4s14-1.5 14-3.4" fill="none" stroke="url(#rim)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M19.8 36.6c2.6 1.4 7.1 2.2 12.2 2.2s9.6-.8 12.2-2.2" fill="none" stroke="#c8a55a" stroke-opacity="0.7" stroke-width="1"/>
+  <path d="M21 40.3c2.4 1.2 6.5 1.9 11 1.9s8.6-.7 11-1.9" fill="none" stroke="#c8a55a" stroke-opacity="0.7" stroke-width="1"/>
+  <path d="M22.2 38.5c2.2 1 5.9 1.6 9.8 1.6s7.6-.6 9.8-1.6" fill="none" stroke="url(#runeGlow)" stroke-width="1.35" stroke-dasharray="1.6 2.1" stroke-linecap="round"/>
+
+  <!-- Beaded knop & gilded base ring -->
+  <path d="M28.4 53.5h7.2" stroke="#d5b162" stroke-width="1.3" stroke-linecap="round" stroke-dasharray="0.9 1.8"/>
+  <path d="M21 59.8h22" stroke="url(#rim)" stroke-width="1.2" stroke-linecap="round" opacity="0.85"/>
 </svg>

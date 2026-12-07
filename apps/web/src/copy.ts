@@ -16,7 +16,7 @@ export const HALL = {
   whisperLink: 'Ask the diary about Jason first.',
   openApplication: 'Open application',
   justThrow: 'I just want to throw',
-  putDownApplication: 'Put down application',
+  closeApplication: 'Close application',
   utilityDiary: 'Ask the diary',
   utilityHomepage: 'Homepage',
   utilityGithub: 'GitHub',

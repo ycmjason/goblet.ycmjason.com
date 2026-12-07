@@ -18,7 +18,7 @@ import { Lockup, UtilityLinks, Whisper } from './components/HallChrome';
 import { HumanCheckOverlay } from './components/HumanCheckOverlay';
 import { ReceiptSheet } from './components/ReceiptSheet';
 import { SoundPrompt } from './components/SoundPrompt';
-import { LazyStage } from './components/StageBoundary';
+import { defineLazyStage, LazyStage } from './components/StageBoundary';
 import { TurnstileHost } from './components/TurnstileHost';
 import { useHumanCheckOpen } from './hooks/useHumanCheckOpen';
 import {
@@ -66,20 +66,20 @@ const ANALYTICS_DEADLINE_MS = 3_000;
 // The heavy interactive stages (and `@goblet/api`, `effect` and the throw physics they pull in)
 // stay out of the boot chunk and prefetch once the hall settles (`prefetchStages`). `ReceiptSheet`
 // stays eager (~1 kB gz, zero extra deps) so a confirmed submission can never fail to render.
-const loadApplicationSheet = () =>
-  import('./components/ApplicationSheet').then(module => ({ default: module.ApplicationSheet }));
-const loadFoldTransition = () =>
-  import('./components/FoldTransition').then(module => ({ default: module.FoldTransition }));
-const loadThrowStage = () =>
-  import('./components/ThrowStage').then(module => ({ default: module.ThrowStage }));
+const applicationStage = defineLazyStage(
+  async () => (await import('./components/ApplicationSheet')).ApplicationSheet,
+);
+const foldStage = defineLazyStage(
+  async () => (await import('./components/FoldTransition')).FoldTransition,
+);
+const throwStage = defineLazyStage(
+  async () => (await import('./components/ThrowStage')).ThrowStage,
+);
 
 const prefetchStages = (): void => {
-  for (const load of [loadApplicationSheet, loadFoldTransition, loadThrowStage]) {
-    load().then(
-      () => undefined,
-      () => undefined,
-    );
-  }
+  applicationStage.prefetch();
+  foldStage.prefetch();
+  throwStage.prefetch();
 };
 
 const wrapDesktopSheet = (node: ReactNode) => (
@@ -101,6 +101,8 @@ export const App = () => {
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [idleOutline, setIdleOutline] = useState(false);
   const [fallbackWarm, setFallbackWarm] = useState(false);
+  const [sheetLoaded, setSheetLoaded] = useState(() => applicationStage.getCached() !== undefined);
+  const onSheetReady = useCallback(() => setSheetLoaded(true), []);
   const engineRef = useRef<GobletEngine | undefined>(undefined);
   const outlineTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const warmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -380,10 +382,11 @@ export const App = () => {
           };
     },
   };
+  const sheetReady = reducedMotion || sheetLoaded || applicationStage.getCached() !== undefined;
   const motionProps = {
     variants: sheetVariants,
     initial: reducedMotion ? (false as const) : 'hidden',
-    animate: 'visible',
+    animate: sheetReady ? 'visible' : 'hidden',
     exit: 'exit',
   };
   const instantExit = { opacity: 0, transition: { duration: 0 } };
@@ -580,6 +583,19 @@ export const App = () => {
           ) : null}
         </AnimatePresence>
 
+        {stage === 'form' && isDesktop && !humanCheckOpen ? (
+          <div
+            aria-hidden="true"
+            data-scene-backdrop=""
+            className="fixed inset-0 z-[5] cursor-pointer"
+            onClick={() => {
+              if (gobletStore.getState().stage === 'form') {
+                gobletStore.getState().setStage('arrival');
+              }
+            }}
+          />
+        ) : null}
+
         <AnimatePresence custom={stage}>
           {stage === 'form' ? (
             <motion.div
@@ -594,9 +610,10 @@ export const App = () => {
               }
             >
               <LazyStage
-                loader={loadApplicationSheet}
+                stage={applicationStage}
                 props={{ isDesktop, onRequestFold, onRequestPractice }}
                 onBack={() => gobletStore.getState().setStage('arrival')}
+                onReady={onSheetReady}
                 {...(isDesktop ? { wrap: wrapDesktopSheet } : {})}
               />
             </motion.div>
@@ -605,7 +622,7 @@ export const App = () => {
 
         {stage === 'folding' ? (
           <LazyStage
-            loader={loadFoldTransition}
+            stage={foldStage}
             props={{
               originRect: foldOriginRef.current,
               width,
@@ -638,7 +655,7 @@ export const App = () => {
               }
             >
               <LazyStage
-                loader={loadThrowStage}
+                stage={throwStage}
                 props={{
                   layout,
                   width,
