@@ -53,7 +53,7 @@ The Worker is configured in [cloudflare.config.ts](apps/worker-web/cloudflare.co
    GOBLET_D1_ID=<uuid> pnpm -F @goblet/worker-web exec cf deploy --mode production --prebuilt --secrets-file <secrets.json>
    ```
    Rotate a secret later with `cf workers secrets bulk-edit --worker <name> --file <json>` (avoid rotating `HMAC_SECRET` while pending 90-day decision links still need to be used).
-6. Later deploys can run from **Cloudflare Workers Builds** on `main` (plain build vars: `NODE_VERSION=26`, `VITE_TURNSTILE_SITE_KEY`, `GOBLET_D1_ID`; build command: `pnpm build`; deploy command: `pnpm -F @goblet/worker-web exec cf deploy --mode production --prebuilt`). A deploy without `--secrets-file` keeps the Worker's existing secrets. Apply new D1 migrations before deploying schema changes.
+6. Later deploys can run from **Cloudflare Workers Builds** on `main` (plain build vars: `NODE_VERSION=26`, `VITE_TURNSTILE_SITE_KEY`, `GOBLET_D1_ID`, plus optional `VITE_POSTHOG_KEY` and `VITE_POSTHOG_HOST` for analytics; build command: `pnpm build`; deploy command: `pnpm -F @goblet/worker-web exec cf deploy --mode production --prebuilt`). A deploy without `--secrets-file` keeps the Worker's existing secrets. Apply new D1 migrations before deploying schema changes.
 
 ## Licence
 

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { BURNING, MISS_GRILL_TIERS, PRACTICE, SUBMIT_ERRORS, THROW, THROW_AGAIN } from '../copy';
 import { useStableCallback } from '../hooks/useStableCallback';
+import { analytics } from '../lib/analytics';
 import { gobletAudio } from '../lib/audio';
 import { prefetchSubmit, startSubmission } from '../lib/submission';
 import { turnstile } from '../lib/turnstile';
@@ -257,12 +258,18 @@ export const ThrowStage = ({
   };
 
   const completeThrow = useStableCallback(
-    (trajectory: ThrowTrajectory3D, ignitedEarly: boolean, launchedPractice: boolean) => {
+    (
+      trajectory: ThrowTrajectory3D,
+      ignitedEarly: boolean,
+      launchedPractice: boolean,
+      method: 'fling' | 'cast',
+    ) => {
       const state = gobletStore.getState();
       // Never commit a landing after exiting `throw` or switching between practice and real mode.
       if (state.stage !== 'throw' || state.practice !== launchedPractice) {
         return;
       }
+      const mode = launchedPractice ? 'practice' : 'real';
       if (trajectory.kind === 'hit') {
         placePaper(returnOriginTransform, 0);
         if (launchedPractice) {
@@ -274,6 +281,10 @@ export const ThrowStage = ({
           const line =
             PRACTICE.hitLines[(nextHits - 1) % PRACTICE.hitLines.length] ?? PRACTICE.hitLines[0];
           state.recordPracticeHit(line);
+          analytics.track({
+            name: 'throw_completed',
+            props: { mode, outcome: 'hit', method, streak: nextStreak },
+          });
           setAnnouncement(PRACTICE.hitAnnouncement(line, nextHits, nextStreak));
           setPhase('returning');
           returnTimerRef.current = setTimeout(() => {
@@ -285,6 +296,7 @@ export const ThrowStage = ({
         if (!ignitedEarly) {
           onIgnite(false);
         }
+        analytics.track({ name: 'throw_completed', props: { mode, outcome: 'hit', method } });
         startSubmission();
         setPhase('ready');
         return;
@@ -292,6 +304,17 @@ export const ThrowStage = ({
 
       const miss = pickMissFeedback(state.missCount + 1, state.lastMissKey, trajectory);
       state.recordMiss(miss);
+      analytics.track({
+        name: 'throw_completed',
+        props: {
+          mode,
+          outcome: 'miss',
+          method,
+          tier: miss.tier,
+          grazed: trajectory.grazed,
+          direction: trajectory.kind,
+        },
+      });
       setAnnouncement(
         launchedPractice
           ? PRACTICE.missAnnouncement(
@@ -316,7 +339,12 @@ export const ThrowStage = ({
 
   /** Runs a simple perspective-projected 2D DOM flight when WebGL is unavailable. */
   const animateFallbackFlight = useStableCallback(
-    (trajectory: ThrowTrajectory3D, releaseScreen: Vec2, launchedPractice: boolean) => {
+    (
+      trajectory: ThrowTrajectory3D,
+      releaseScreen: Vec2,
+      launchedPractice: boolean,
+      method: 'fling' | 'cast',
+    ) => {
       const started = performance.now();
       const camZ = 18.8;
       const pxPerUnit = layout.scale * 100;
@@ -342,7 +370,7 @@ export const ThrowStage = ({
         );
         if (elapsedS >= trajectory.totalDuration) {
           flightFrameRef.current = 0;
-          completeThrow(trajectory, false, launchedPractice);
+          completeThrow(trajectory, false, launchedPractice, method);
           return;
         }
         flightFrameRef.current = requestAnimationFrame(step);
@@ -352,7 +380,12 @@ export const ThrowStage = ({
   );
 
   const launchTrajectory = useStableCallback(
-    (trajectory: ThrowTrajectory3D, use3D: boolean, releaseScreen: Vec2) => {
+    (
+      trajectory: ThrowTrajectory3D,
+      use3D: boolean,
+      releaseScreen: Vec2,
+      method: 'fling' | 'cast',
+    ) => {
       const state = gobletStore.getState();
       if (
         state.stage !== 'throw' ||
@@ -382,7 +415,7 @@ export const ThrowStage = ({
         if (trajectory.grazed) {
           gobletAudio.playRimGraze();
         }
-        completeThrow(trajectory, false, launchedPractice);
+        completeThrow(trajectory, false, launchedPractice, method);
         return;
       }
 
@@ -408,11 +441,11 @@ export const ThrowStage = ({
             ignitedEarly = true;
             onIgnite(launchedPractice);
           },
-          onComplete: () => completeThrow(trajectory, ignitedEarly, launchedPractice),
+          onComplete: () => completeThrow(trajectory, ignitedEarly, launchedPractice, method),
         });
         return;
       }
-      animateFallbackFlight(trajectory, releaseScreen, launchedPractice);
+      animateFallbackFlight(trajectory, releaseScreen, launchedPractice, method);
     },
   );
 
@@ -424,7 +457,7 @@ export const ThrowStage = ({
       ? engine.getThrowStartWorld(releaseScreen.x, releaseScreen.y, paperWidth)
       : DEFAULT_LAUNCH_POS;
     const trajectory = resolveThrow({ drag, velocity, viewportHeight: height }, startWorld);
-    launchTrajectory(trajectory, use3D, releaseScreen);
+    launchTrajectory(trajectory, use3D, releaseScreen, 'fling');
   });
 
   const castDirectly = () => {
@@ -436,7 +469,7 @@ export const ThrowStage = ({
     const startWorld = use3D
       ? engine.getThrowStartWorld(rest.x, rest.y, paperWidth)
       : DEFAULT_LAUNCH_POS;
-    launchTrajectory(perfectThrow(startWorld), use3D, rest);
+    launchTrajectory(perfectThrow(startWorld), use3D, rest, 'cast');
   };
 
   const finishGesture = useStableCallback(

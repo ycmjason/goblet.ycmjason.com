@@ -9,6 +9,7 @@ overrides:
   "@types/node": "catalog:"
 allowBuilds:
   "@biomejs/biome": true
+  core-js: false
   sharp: true
   workerd: true
 catalog:
@@ -26,6 +27,7 @@ catalog:
   cf: 1.0.0-rc.7
   effect: 4.2.0
   motion: ^15.0.1
+  posthog-js: ^1.457.11
   react: 19.3.1
   react-dom: 19.3.1
   repojj: ^2026.7.29

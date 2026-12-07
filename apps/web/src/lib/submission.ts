@@ -4,6 +4,7 @@
  */
 import { matchesMedia, REDUCED_MOTION_QUERY } from '../hooks/useMediaQuery';
 import { gobletStore } from '../store/gobletStore';
+import { analytics } from './analytics';
 import type { SubmitFailure } from './api';
 import { turnstile } from './turnstile';
 
@@ -25,6 +26,7 @@ let active: { readonly id: number; readonly controller: AbortController } | unde
 let sequence = 0;
 
 const fail = (failure: SubmitFailure) => {
+  analytics.track({ name: 'application_submitted', props: { outcome: failure.kind } });
   const store = gobletStore.getState();
   if (failure.kind === 'invalid') {
     store.submitFailed(
@@ -65,6 +67,7 @@ export const startSubmission = (): void => {
         }
         active = undefined;
         if (outcome.ok) {
+          analytics.track({ name: 'application_submitted', props: { outcome: 'received' } });
           gobletStore.getState().submitSucceeded(outcome.email);
           // The spent token is only replaced now, so no second challenge flashes mid-flight.
           turnstile.refresh();
@@ -93,6 +96,7 @@ export const cancelSubmission = (to: 'throw' | 'form'): void => {
   }
   active?.controller.abort();
   active = undefined;
+  analytics.track({ name: 'application_submitted', props: { outcome: 'cancelled' } });
   if (to === 'form') {
     store.unfold();
     return;

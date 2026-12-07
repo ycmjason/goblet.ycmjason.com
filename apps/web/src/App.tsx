@@ -20,6 +20,7 @@ import {
   usePrefersReducedMotion,
 } from './hooks/useMediaQuery';
 import { useViewport } from './hooks/useViewport';
+import { analytics } from './lib/analytics';
 import { gobletAudio } from './lib/audio';
 import type { EngineMode, GobletEngine } from './scene/engineTypes';
 import {
@@ -126,23 +127,32 @@ export const App = () => {
   const onChooseSound = useCallback((enabled: boolean) => {
     audioStore.getState().chooseSound(enabled);
     gobletAudio.setMuted(!enabled, !enabled);
+    analytics.track({ name: 'sound_choice', props: { enabled } });
   }, []);
 
   const onToggleBgm = useCallback(() => {
     audioStore.getState().toggleBgm();
     const { bgmMuted: nextBgm, sfxMuted: nextSfx } = audioStore.getState();
     gobletAudio.setMuted(nextBgm, nextSfx);
+    analytics.track({ name: 'audio_toggled', props: { channel: 'bgm', muted: nextBgm } });
   }, []);
 
   const onToggleSfx = useCallback(() => {
     audioStore.getState().toggleSfx();
     const { bgmMuted: nextBgm, sfxMuted: nextSfx } = audioStore.getState();
     gobletAudio.setMuted(nextBgm, nextSfx);
+    analytics.track({ name: 'audio_toggled', props: { channel: 'sfx', muted: nextSfx } });
   }, []);
 
+  const lastTrackedStageRef = useRef<string>('arrival:false');
   useEffect(() => {
     gobletAudio.setMode(ENGINE_MODE[stage]);
-  }, [stage]);
+    const key = `${stage}:${String(practice)}`;
+    if (lastTrackedStageRef.current !== key) {
+      lastTrackedStageRef.current = key;
+      analytics.track({ name: 'stage_changed', props: { stage, practice } });
+    }
+  }, [stage, practice]);
 
   useEffect(() => {
     const { bgmMuted: initialBgm, sfxMuted: initialSfx } = audioStore.getState();

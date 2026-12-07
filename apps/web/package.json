@@ -17,6 +17,7 @@
     "@goblet/api": "workspace:*",
     "effect": "catalog:",
     "motion": "catalog:",
+    "posthog-js": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "temporal-polyfill": "catalog:",
