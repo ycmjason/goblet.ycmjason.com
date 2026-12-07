@@ -8,7 +8,7 @@ Visitors arrive at an interactive 3D Goblet of Fire inside a stone chamber, clic
 
 - [`packages/api`](packages/api) (`@goblet/api`) — shared Effect v4 `HttpApi` contract, typed wire errors, email quota canonicalization, and anti-phishing text sanitizers.
 - [`apps/web`](apps/web) (`@goblet/web`) — Vite 8 + React 19 + Tailwind v4 + Motion + Zustand SPA with a lazy-loaded Three.js 3D Great Hall and Goblet ([how the scene is built](apps/web/src/scene/README.md)): HDR bloom, floating candles, moonlight, a custom GLSL blue-to-gold/crimson flame, 3D ballistic paper-toss flight, and a reduced-motion static fallback.
-- [`apps/worker-web`](apps/worker-web) (`@goblet/worker-web`) — single Cloudflare Worker serving static assets, `POST /api/apply`, `GET /api/health`, server-rendered single-use `/decide/:token/*` pages, a transactional D1 mail outbox with global pacing lease, and a 1-minute cron sweeper.
+- [`apps/worker-web`](apps/worker-web) (`@goblet/worker-web`) — single Cloudflare Worker serving static assets, `POST /api/apply`, `POST /api/sponsor`, `GET /api/health`, server-rendered single-use `/decide/:token/*` pages, a transactional D1 mail outbox with global pacing lease, and a 1-minute cron sweeper.
 
 ## Local Development
 

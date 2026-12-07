@@ -9,6 +9,7 @@
 import type { SubmitErrorKind } from '../copy';
 import type { ThrowKind } from '../scene/resolveThrow';
 import type { Stage } from '../store/gobletStore';
+import type { SponsorId } from './sponsors';
 
 export type AnalyticsEvent =
   | { readonly name: 'sound_choice'; readonly props: { readonly enabled: boolean } }
@@ -41,6 +42,18 @@ export type AnalyticsEvent =
   | {
       readonly name: 'application_submitted';
       readonly props: { readonly outcome: 'received' | SubmitErrorKind | 'cancelled' };
+    }
+  | {
+      readonly name: 'sponsor_clicked';
+      readonly props: { readonly sponsor: SponsorId };
+    }
+  | {
+      readonly name: 'sponsor_enquiry_opened';
+      readonly props: Record<string, never>;
+    }
+  | {
+      readonly name: 'sponsor_enquiry_submitted';
+      readonly props: { readonly outcome: 'received' | 'error' };
     };
 
 type PostHogClient = {

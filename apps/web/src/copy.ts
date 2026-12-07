@@ -22,6 +22,105 @@ export const HALL = {
   utilityGithub: 'GitHub',
 } as const;
 
+export const SPONSORS = {
+  label: 'Sponsors:',
+  navLabel: 'Sponsors',
+  pauseLabel: 'Pause sponsors banner',
+  playLabel: 'Play sponsors banner',
+  ctaLabel: 'Advertise',
+  ctaSpots: (left: number, total: number) =>
+    left > 0 ? `${left}/${total} spots left` : 'Waitlist',
+  ctaAriaLabel: (left: number, total: number) =>
+    left > 0
+      ? `Advertise on both the Goblet and the Diary — ${left} of ${total} spots left`
+      : 'Join the sponsor waitlist for the Goblet and the Diary',
+  modal: {
+    stamp: 'Advertise',
+    formStamp: 'Sponsorship',
+    sentStamp: 'Sent',
+    close: 'Close sponsor modal',
+    back: 'Back',
+    overview: {
+      heading: 'Advertise on both sites',
+      lead: 'Reach founders, recruiters, and engineers exploring the Goblet and the Diary.',
+      stats: {
+        sitesValue: '2 sites',
+        sitesLabel: 'Goblet & Diary',
+        rotationValue: 'Shuffled',
+        rotationLabel: 'Fair rotation',
+        spotsValue: (left: number, total: number) => `${left}/${total}`,
+        spotsLabel: 'Spots left',
+      },
+      howHeading: 'How it works',
+      howBody:
+        'Your icon and link appear in the scrolling top banner on both the Goblet and the Diary. Order is shuffled on every visit for fair visibility, with UTM click attribution included.',
+      previewPlaceholder: 'Your product',
+      pricingHeading: 'Pricing',
+      rateLabel: 'Monthly rate:',
+      rateValue: '£200/month',
+      rateScope: 'both sites',
+      availability: (left: number) => {
+        if (left <= 0) {
+          return 'All spots are currently filled. Send your details to join the waitlist.';
+        }
+        const noun = left === 1 ? 'spot' : 'spots';
+        return `${left} ${noun} available now. Cancel anytime.`;
+      },
+      cta: (left: number) => (left > 0 ? 'Get started (£200/mo)' : 'Join waitlist (£200/mo)'),
+      footHint: 'Founding rate · No payment today · Reply by email.',
+    },
+    heading: 'Reserve your spot',
+    lead: 'Share your link and optional icon. No payment now — Jason will reply by email to confirm your start date.',
+    email: {
+      label: 'Your email',
+      placeholder: 'you@company.com',
+    },
+    brandName: {
+      label: 'Product or company',
+      placeholder: 'Acme Ltd',
+    },
+    websiteUrl: {
+      label: 'Website link',
+      placeholder: 'https://yourproduct.com',
+    },
+    iconUrl: {
+      label: 'Icon link',
+      optional: 'Optional',
+      ariaLabel: 'Icon link (optional)',
+      placeholder: 'https://yourproduct.com/icon.svg',
+      helpLead: 'Square SVG, PNG or WebP. Nowhere to upload? Try ',
+      helpLink: 'dynm.link',
+      helpTrail: '.',
+    },
+    note: {
+      label: 'Note',
+      optional: 'Optional',
+      ariaLabel: 'Note (optional)',
+      placeholder: 'Short description or preferred start month',
+    },
+    submit: 'Send enquiry',
+    submitting: 'Sending…',
+    footHint: '£200 / month · Covers both sites · No payment today.',
+    sentHeading: 'Enquiry received',
+    sentBody: (brandName: string, email: string) =>
+      `Jason has your enquiry for ${brandName} (£200/month, both sites) and will reply to ${email} soon.`,
+    done: 'Done',
+    humanCheckFirst: 'Complete the quick check below, then send your enquiry.',
+    retryCheck: 'Retry check',
+    errors: {
+      email: 'Enter a valid email address.',
+      brandName: 'Enter your product or company name.',
+      websiteUrl: 'Enter a website link starting with https:// or http://.',
+      iconUrl: 'Enter an icon link starting with https:// or http://.',
+      turnstile: 'The human check did not finish. Try again in a moment.',
+      rateLimit: 'Too many enquiries just now. Wait a minute, then try again.',
+      offline: 'You appear to be offline. Check your connection and try again.',
+      timeout: 'The request timed out. Please try again in a moment.',
+      server: 'Something went wrong while sending your enquiry. Try again in a moment.',
+    },
+  },
+} as const;
+
 export const AUDIO = {
   promptHeading: 'Sound on?',
   promptNote: 'A cappella music and fire ambience',

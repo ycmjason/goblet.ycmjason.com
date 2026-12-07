@@ -148,7 +148,7 @@ export const AudioControls = ({
 
   const hiddenOffset = isDesktop ? { opacity: 0, y: -14 } : { opacity: 0, x: 16 };
   const layoutClass = isDesktop
-    ? 'fixed top-[max(28px,3.4vh)] right-12 z-20 flex flex-row items-center gap-2.5'
+    ? 'fixed top-[calc(var(--sponsor-bar-h)+max(16px,2vh))] right-12 z-20 flex flex-row items-center gap-2.5'
     : 'fixed right-4 bottom-[max(64px,calc(env(safe-area-inset-bottom)+58px))] z-20 flex flex-col items-center gap-2.5';
 
   return (

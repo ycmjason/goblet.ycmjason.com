@@ -18,6 +18,7 @@ import { Lockup, UtilityLinks, Whisper } from './components/HallChrome';
 import { HumanCheckOverlay } from './components/HumanCheckOverlay';
 import { ReceiptSheet } from './components/ReceiptSheet';
 import { SoundPrompt } from './components/SoundPrompt';
+import { SponsorBanner } from './components/SponsorBanner';
 import { defineLazyStage, LazyStage } from './components/StageBoundary';
 import { TurnstileHost } from './components/TurnstileHost';
 import { useHumanCheckOpen } from './hooks/useHumanCheckOpen';
@@ -75,6 +76,9 @@ const foldStage = defineLazyStage(
 const throwStage = defineLazyStage(
   async () => (await import('./components/ThrowStage')).ThrowStage,
 );
+const sponsorStage = defineLazyStage(
+  async () => (await import('./components/SponsorModal')).SponsorModal,
+);
 
 const prefetchStages = (): void => {
   applicationStage.prefetch();
@@ -85,6 +89,13 @@ const prefetchStages = (): void => {
 const wrapDesktopSheet = (node: ReactNode) => (
   <div className="paper-shadow h-full rotate-[-0.55deg]">{node}</div>
 );
+
+const hasSponsorQueryParam = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return new URLSearchParams(window.location.search).get('sponsor') === '1';
+};
 
 export const App = () => {
   const stage = useGoblet(state => state.stage);
@@ -102,14 +113,53 @@ export const App = () => {
   const [idleOutline, setIdleOutline] = useState(false);
   const [fallbackWarm, setFallbackWarm] = useState(false);
   const [sheetLoaded, setSheetLoaded] = useState(() => applicationStage.getCached() !== undefined);
+  const [sponsorOpen, setSponsorOpen] = useState(hasSponsorQueryParam);
+  const sponsorTriggerRef = useRef<HTMLElement | null>(null);
   const onSheetReady = useCallback(() => setSheetLoaded(true), []);
   const engineRef = useRef<GobletEngine | undefined>(undefined);
   const outlineTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const warmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const foldOriginRef = useRef<FoldOriginRect | undefined>(undefined);
   const humanCheckOpen = useHumanCheckOpen();
-  const soundPromptOpen = !soundPrompted && stage === 'arrival';
+  const soundPromptOpen = !soundPrompted && stage === 'arrival' && !sponsorOpen;
   const showAudioControls = soundPrompted && stage === 'arrival';
+  const showSponsorBanner = stage === 'arrival' || stage === 'receipt';
+
+  useEffect(() => {
+    if (!hasSponsorQueryParam()) {
+      return;
+    }
+    sponsorStage.prefetch();
+  }, []);
+  const openSponsorEnquiry = useCallback(() => {
+    sponsorTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sponsorStage.prefetch();
+    setSponsorOpen(true);
+  }, []);
+  const closeSponsorEnquiry = useCallback(() => {
+    setSponsorOpen(false);
+    if (hasSponsorQueryParam()) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('sponsor');
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+    const trigger = sponsorTriggerRef.current;
+    sponsorTriggerRef.current = null;
+    requestAnimationFrame(() => {
+      const target =
+        trigger !== null && trigger.isConnected && trigger.closest('[aria-hidden="true"]') === null
+          ? trigger
+          : document.querySelector<HTMLElement>('[data-sponsor-cta="primary"]');
+      target?.focus();
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!showSponsorBanner && sponsorOpen) {
+      setSponsorOpen(false);
+    }
+  }, [showSponsorBanner, sponsorOpen]);
 
   const layout = useMemo(() => computeHallLayout(width, height, stage), [width, height, stage]);
   const warm = stage === 'burning' || fallbackWarm;
@@ -410,7 +460,7 @@ export const App = () => {
       style={rootStyle}
     >
       {/* While a modal overlay is up, everything behind it stays inert. */}
-      <div inert={humanCheckOpen || soundPromptOpen}>
+      <div inert={humanCheckOpen || soundPromptOpen || sponsorOpen}>
         <HallBackdrop
           layout={layout}
           warm={warm}
@@ -450,7 +500,7 @@ export const App = () => {
           {showDesktopSideChrome ? (
             <motion.div
               key="desktop-side-lockup"
-              className="pointer-events-auto fixed top-[52px] left-16 z-20"
+              className={`pointer-events-auto fixed left-16 z-20 ${stage === 'receipt' ? 'top-[calc(var(--sponsor-bar-h)+28px)]' : 'top-[52px]'}`}
               initial={reducedMotion ? false : { opacity: 0, x: -30 }}
               animate={{
                 opacity: 1,
@@ -560,6 +610,16 @@ export const App = () => {
             >
               <UtilityLinks />
             </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showSponsorBanner ? (
+            <SponsorBanner
+              key="sponsor-banner"
+              reducedMotion={reducedMotion}
+              onOpenEnquiry={openSponsorEnquiry}
+            />
           ) : null}
         </AnimatePresence>
 
@@ -705,7 +765,7 @@ export const App = () => {
           {stage === 'receipt' && !isDesktop ? (
             <motion.div
               key="mobile-receipt"
-              className="fixed inset-0 z-10 flex flex-col items-center gap-6 overflow-y-auto px-0 pt-10 pb-4"
+              className="fixed inset-0 z-10 flex flex-col items-center gap-6 overflow-y-auto px-0 pt-[calc(var(--sponsor-bar-h)+24px)] pb-4"
               initial={reducedMotion ? false : { opacity: 0, y: 48 }}
               animate={{
                 opacity: 1,
@@ -726,7 +786,17 @@ export const App = () => {
         </AnimatePresence>
       </div>
 
-      {deferredReady ? <TurnstileHost /> : null}
+      {deferredReady || sponsorOpen ? <TurnstileHost /> : null}
+      <AnimatePresence>
+        {sponsorOpen ? (
+          <LazyStage
+            key="sponsor-modal"
+            stage={sponsorStage}
+            props={{ reducedMotion, onClose: closeSponsorEnquiry }}
+            onBack={closeSponsorEnquiry}
+          />
+        ) : null}
+      </AnimatePresence>
       <SoundPrompt open={soundPromptOpen} reducedMotion={reducedMotion} onChoose={onChooseSound} />
       <HumanCheckOverlay open={humanCheckOpen} reducedMotion={reducedMotion} />
     </div>

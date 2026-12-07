@@ -1,8 +1,14 @@
 /**
- * Typed Effect client for the same-origin `POST /api/apply`, decoding `{ code, message, ... }`
- * wire errors from `@goblet/api` into the page's calm failure kinds.
+ * Typed Effect client for the same-origin `POST /api/apply` and `POST /api/sponsor` routes,
+ * decoding `{ code, message, ... }` wire errors from `@goblet/api` into calm failure kinds.
  */
-import { type ApplyField, type ApplyRequest, GobletApi } from '@goblet/api';
+import {
+  type ApplyField,
+  type ApplyRequest,
+  GobletApi,
+  type SponsorField,
+  type SponsorRequest,
+} from '@goblet/api';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
@@ -78,12 +84,68 @@ export const toSubmitFailure = (error: WireFailure): SubmitFailure => {
   }
 };
 
+export type SponsorFormField = 'email' | 'brandName' | 'websiteUrl' | 'iconUrl' | 'note';
+
+export type SponsorSubmitFailure =
+  | { readonly kind: 'turnstile'; readonly retryable: boolean }
+  | { readonly kind: 'rate-limit' }
+  | { readonly kind: 'offline' }
+  | { readonly kind: 'timeout' }
+  | { readonly kind: 'server' }
+  | {
+      readonly kind: 'invalid';
+      readonly field: SponsorFormField | undefined;
+      readonly message: string;
+    };
+
+const SPONSOR_FIELD_FOR: Partial<Record<SponsorField, SponsorFormField>> = {
+  email: 'email',
+  brandName: 'brandName',
+  websiteUrl: 'websiteUrl',
+  iconUrl: 'iconUrl',
+  note: 'note',
+};
+
+export const toSponsorSubmitFailure = (error: WireFailure): SponsorSubmitFailure => {
+  switch (error._tag) {
+    case 'TurnstileError':
+      return { kind: 'turnstile', retryable: error.retryable === true };
+    case 'RateLimitedError':
+      return { kind: 'rate-limit' };
+    case 'InvalidRequestError': {
+      const field = typeof error.field === 'string' ? error.field : undefined;
+      if (field === 'turnstileToken') {
+        return { kind: 'turnstile', retryable: true };
+      }
+      return {
+        kind: 'invalid',
+        field: field === undefined ? undefined : SPONSOR_FIELD_FOR[field as SponsorField],
+        message: typeof error.message === 'string' ? error.message : '',
+      };
+    }
+    case 'RequestTimeout':
+      return { kind: 'timeout' };
+    case 'HttpClientError':
+      return {
+        kind:
+          isOffline() || (error.reason as { _tag?: string } | undefined)?._tag === 'TransportError'
+            ? 'offline'
+            : 'server',
+      };
+    default:
+      return { kind: 'server' };
+  }
+};
+
 export class GobletClient extends Context.Service<
   GobletClient,
   {
     readonly submit: (
       payload: ApplyRequest,
     ) => Effect.Effect<{ readonly email: string }, SubmitFailure>;
+    readonly enquireSponsor: (
+      payload: SponsorRequest,
+    ) => Effect.Effect<{ readonly email: string }, SponsorSubmitFailure>;
   }
 >()('@goblet/web/lib/GobletClient') {
   static readonly layer = Layer.effect(
@@ -99,6 +161,16 @@ export class GobletClient extends Context.Service<
               orElse: () => Effect.fail({ _tag: 'RequestTimeout' } as const),
             }),
             Effect.mapError(error => toSubmitFailure(error as WireFailure)),
+          );
+          return { email: response.email };
+        }),
+        enquireSponsor: Effect.fn('GobletClient.enquireSponsor')(function* (payload) {
+          const response = yield* api.sponsors.enquire({ payload }).pipe(
+            Effect.timeoutOrElse({
+              duration: REQUEST_TIMEOUT,
+              orElse: () => Effect.fail({ _tag: 'RequestTimeout' } as const),
+            }),
+            Effect.mapError(error => toSponsorSubmitFailure(error as WireFailure)),
           );
           return { email: response.email };
         }),

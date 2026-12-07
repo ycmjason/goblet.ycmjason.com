@@ -1,7 +1,8 @@
 /**
- * Unified outbox drainer. Every outbound email flows through `email_outbox`, and sends are
- * serialised across isolates by a single-row CAS lease on `outbox_meta` that also enforces
- * at least `GLOBAL_SEND_SPACING_MS` between sends (ForwardEmail severs bursts with ECONNRESET).
+ * Unified outbox drainer and shared send-pacing lease. Application emails flow through
+ * `email_outbox`; direct notifications (such as `POST /api/sponsor`) acquire the same single-row
+ * CAS lease on `outbox_meta` so every isolate respects `GLOBAL_SEND_SPACING_MS` between sends
+ * (ForwardEmail severs bursts with ECONNRESET).
  */
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
@@ -29,7 +30,7 @@ import {
   renderDecisionEmail,
   renderOwnerEmail,
 } from './emails';
-import { type SendResult, sendEmail } from './mail';
+import { type OutgoingEmail, type SendResult, sendEmail } from './mail';
 import type { ApplicationRecord, OutboxRecord } from './model';
 
 export const GLOBAL_SEND_SPACING_MS = 2_000;
@@ -265,6 +266,46 @@ const acquireLeaseWithin = (
       }
       yield* Effect.sleep(delay);
     }
+  });
+
+/**
+ * Sends a single direct email (e.g. `POST /api/sponsor`) under the shared cross-isolate
+ * ForwardEmail pacing lease so direct sends never collide with `email_outbox` traffic.
+ */
+export const sendWithGlobalLease = (
+  db: D1Database,
+  config: AppConfig,
+  email: OutgoingEmail,
+  allowWaitMs: number,
+) =>
+  Effect.gen(function* () {
+    const startMs = yield* Clock.currentTimeMillis;
+    const owner = crypto.randomUUID();
+    if (!(yield* acquireLeaseWithin(db, owner, startMs + allowWaitMs))) {
+      return { _tag: 'LeaseBusy' } as const;
+    }
+    const mark: SendMark = { atMs: null };
+    return yield* Effect.gen(function* () {
+      const result: SendResult = yield* sendEmail(config, email);
+      mark.atMs = yield* Clock.currentTimeMillis;
+      return result;
+    }).pipe(
+      Effect.ensuring(
+        Effect.suspend(() =>
+          releaseGlobalLease(
+            db,
+            owner,
+            mark.atMs === null ? null : mark.atMs + GLOBAL_SEND_SPACING_MS,
+          ),
+        ).pipe(
+          Effect.catch(error =>
+            Effect.logWarning('outbox lease release failed').pipe(
+              Effect.annotateLogs({ operation: error.operation }),
+            ),
+          ),
+        ),
+      ),
+    );
   });
 
 /**

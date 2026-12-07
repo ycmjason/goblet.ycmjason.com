@@ -7,7 +7,13 @@
  * `OWL_PREFIX`, an ASCII-sanitised role/company, and `[#shortId]` in the subject so Gmail never
  * threads distinct applications together. HTML `<title>` and all email bodies stay emoji-free.
  */
-import { ARRANGEMENT_LABELS, normalizeJobSpecUrl, sanitizeAsciiForSubject } from '@goblet/api';
+import {
+  ARRANGEMENT_LABELS,
+  normalizeExternalUrl,
+  normalizeJobSpecUrl,
+  SPONSOR_PRICE_GBP_MONTHLY,
+  sanitizeAsciiForSubject,
+} from '@goblet/api';
 import {
   escapeHtml,
   escapeHtmlMultiline,
@@ -19,7 +25,19 @@ import {
 import type { OutgoingEmail } from './mail';
 import type { ApplicationRecord } from './model';
 
-export type EmailVariant = '1' | '2' | '3a' | '3b' | '3c' | '4a' | '4b' | '4c' | '5' | '6a' | '6b';
+export type EmailVariant =
+  | '1'
+  | '2'
+  | '3a'
+  | '3b'
+  | '3c'
+  | '4a'
+  | '4b'
+  | '4c'
+  | '5'
+  | '6a'
+  | '6b'
+  | 'sponsor';
 
 export interface RenderedEmail extends OutgoingEmail {
   readonly variant: EmailVariant;
@@ -78,7 +96,8 @@ type Stamp =
   | 'SELECTED'
   | 'PENDING REVIEW'
   | 'AUTO-REJECTED'
-  | 'FICTIONAL';
+  | 'FICTIONAL'
+  | 'SPONSORSHIP';
 
 const STAMP_STYLES: Readonly<Record<Stamp, string>> = {
   'UNDER REVIEW': `border:1px solid ${C.faded};color:${C.faded};`,
@@ -87,6 +106,7 @@ const STAMP_STYLES: Readonly<Record<Stamp, string>> = {
   'PENDING REVIEW': `border:1px solid ${C.wet};color:${C.wet};background:#e9e1cf;`,
   'AUTO-REJECTED': `border:1px solid ${C.crimson};color:${C.crimson};`,
   FICTIONAL: `border:1px dashed ${C.faded};color:${C.faded};`,
+  SPONSORSHIP: `border:3px double ${C.giltDeep};color:${C.giltDeep};background:#e9e1cf;`,
 };
 
 const p = (html: string, extra = ''): string =>
@@ -807,6 +827,109 @@ const renderManualRejection = (
   ]);
 
   return { variant, to: app.applicantEmail, subject: APPLICANT_SUBJECTS.update, html, text };
+};
+
+export interface SponsorEnquiryEmailInput {
+  readonly shortId: string;
+  readonly email: string;
+  readonly brandName: string;
+  readonly websiteUrl: string;
+  readonly iconUrl: string;
+  readonly note: string;
+  readonly sentAtMs: number;
+  readonly ownerEmail: string;
+}
+
+const SPONSOR_CAUTION = 'External submission — inspect unfamiliar links before opening them.';
+
+/** Owner-only notification for a banner sponsorship enquiry (`POST /api/sponsor`). */
+export const renderSponsorOwnerEmail = (input: SponsorEnquiryEmailInput): RenderedEmail => {
+  const submitted = formatLondonDate(input.sentAtMs);
+  const idAscii = sanitizeAsciiForSubject(input.shortId, 12) || 'enq';
+  const brandAscii = sanitizeAsciiForSubject(input.brandName, 48) || 'Sponsor';
+  const subject = withOwlPrefix(
+    `[Goblet - Sponsor] ${brandAscii} (GBP ${SPONSOR_PRICE_GBP_MONTHLY}/month) [#${idAscii}]`,
+  );
+  const rateDisplay = `£${SPONSOR_PRICE_GBP_MONTHLY} / month`;
+  const canonicalUrl = normalizeExternalUrl(input.websiteUrl);
+  const websiteDisplay = canonicalUrl ?? input.websiteUrl.trim();
+  const websiteHtml =
+    canonicalUrl === null
+      ? `<span style="word-break:break-all;">${escapeHtml(websiteDisplay)}</span>`
+      : `<a href="${escapeHtml(canonicalUrl)}" style="color:${C.wet};text-decoration:underline;word-break:break-all;">${escapeHtml(canonicalUrl)}</a>`;
+
+  const trimmedIconUrl = input.iconUrl.trim();
+  const canonicalIconUrl = trimmedIconUrl === '' ? null : normalizeExternalUrl(trimmedIconUrl);
+  let iconHtml = notProvidedHtml;
+  if (canonicalIconUrl !== null) {
+    const safeIconUrl = escapeHtml(canonicalIconUrl);
+    iconHtml = `<a href="${safeIconUrl}" style="color:${C.wet};text-decoration:underline;word-break:break-all;">${safeIconUrl}</a>`;
+  } else if (trimmedIconUrl !== '') {
+    iconHtml = `<span style="word-break:break-all;">${escapeHtml(trimmedIconUrl)}</span>`;
+  }
+
+  const ledger = `
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;border-top:1px solid #d5ccb8;border-bottom:1px solid #d5ccb8;">
+  <tr>${ledgerCell('Reply to', `<span style="color:${C.wet};">${escapeHtml(input.email)}</span>`, 'left', false)}${ledgerCell('Listed rate', `<strong>${escapeHtml(rateDisplay)}</strong>`, 'right', false)}</tr>
+  <tr>${ledgerCell('Website', websiteHtml, 'left', false)}${ledgerCell('Submitted', escapeHtml(submitted), 'right', false)}</tr>
+  <tr><td colspan="2" valign="top" style="padding:7px 0;font-family:${F};font-size:14px;line-height:1.45;color:${C.ink};"><span style="display:block;font-family:${F};font-size:10px;letter-spacing:1.6px;text-transform:uppercase;color:${C.faded};">Icon link</span>${iconHtml}</td></tr>
+</table>`;
+
+  const trimmedNote = input.note.trim();
+  const noteBlock =
+    trimmedNote === ''
+      ? `<p style="margin:0 0 22px;font-family:${F};font-size:13px;font-style:italic;color:${C.faded};">${escapeHtml(SPONSOR_CAUTION)}</p>`
+      : [
+          `<p style="margin:0 0 8px;">${label('Note')}</p>`,
+          `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="${C.well}" style="border-left:2px solid #b9ad94;background:${C.well};padding:14px 18px;font-family:${F};font-size:15px;line-height:1.6;color:${C.ink};white-space:pre-wrap;word-break:break-word;">${escapeHtml(trimmedNote)}</td></tr></table>`,
+          `<p style="margin:8px 0 22px;font-family:${F};font-size:13px;font-style:italic;color:${C.faded};">${escapeHtml(SPONSOR_CAUTION)}</p>`,
+        ].join('');
+
+  const followUp = `No automated reply was sent to ${input.email}. Hit reply to get in touch directly.`;
+  const html = frame({
+    title: 'The Goblet of Fire sponsor enquiry',
+    preheader: `${input.brandName} enquired about the £${SPONSOR_PRICE_GBP_MONTHLY}/month banner slot (Goblet + Diary).`,
+    stamp: 'SPONSORSHIP',
+    date: submitted,
+    heading: escapeHtml(input.brandName),
+    subheading: `Top banner slot (Goblet + Diary) · ${rateDisplay}`,
+    body: [
+      ledger,
+      noteBlock,
+      rule,
+      p(escapeHtml(followUp), 'margin:20px 0 0;font-size:15px;'),
+    ].join(''),
+    footer: `Goblet of Fire internal record · ${SITE_HOST} · #${escapeHtml(idAscii)}`,
+  });
+
+  const iconDisplay = canonicalIconUrl ?? (trimmedIconUrl === '' ? 'Not provided' : trimmedIconUrl);
+  const ledgerLines = [
+    `${padLabel('Product / company:')}${input.brandName}`,
+    `${padLabel('Listed rate:')}${rateDisplay}`,
+    `${padLabel('Reply to:')}${input.email}`,
+    `${padLabel('Website:')}${websiteDisplay}`,
+    `${padLabel('Icon link:')}${iconDisplay}`,
+    `${padLabel('Submitted:')}${submitted}`,
+  ].join('\n');
+
+  const textParts = [
+    textHeader('SPONSORSHIP', submitted),
+    `${input.brandName} — Top banner slot (Goblet + Diary, ${rateDisplay})`,
+    ledgerLines,
+    ...(trimmedNote === '' ? [] : [`NOTE\n${trimmedNote}`]),
+    SPONSOR_CAUTION,
+    followUp,
+    `---\nGoblet of Fire internal record · ${SITE_URL} · #${idAscii}`,
+  ];
+
+  return {
+    variant: 'sponsor',
+    to: input.ownerEmail,
+    replyTo: input.email,
+    subject,
+    html,
+    text: joinText(textParts),
+  };
 };
 
 /** Manual decision email: `#5` (accepted) or `#6a` / `#6b` (rejected). */

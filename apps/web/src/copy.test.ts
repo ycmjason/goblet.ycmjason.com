@@ -11,6 +11,7 @@ import {
   PRACTICE_HIT_STAMPS,
   RECEIPT,
   SENDER_ROLE_OPTIONS,
+  SPONSORS,
   STAGE_LOAD_ERROR,
   SUBMIT_ERRORS,
   THROW,
@@ -87,6 +88,7 @@ describe('public web copy invariants', () => {
   it('stays emoji-free, never says "slip", capitalises Goblet, and omits arrival text hints', () => {
     const all = collectStrings([
       HALL,
+      SPONSORS,
       AUDIO,
       FORM,
       SENDER_ROLE_OPTIONS,
@@ -99,6 +101,7 @@ describe('public web copy invariants', () => {
       PRACTICE.hitTag(3),
       PRACTICE.counter(1, 1),
       PRACTICE.counter(3, 3),
+      SPONSORS.modal.sentBody('Acme Ltd', 'founder@acme.example'),
       THROW.missAnnouncement('SO NEAR', 'SHORT', '0.2m', 2, MISS_GRILL_TIERS[1].lines[0]),
       PRACTICE.missAnnouncement('SO NEAR', 'SHORT', '0.2m', 2, MISS_GRILL_TIERS[1].lines[0]),
       BURNING,

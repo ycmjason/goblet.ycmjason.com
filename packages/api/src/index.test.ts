@@ -9,6 +9,8 @@ import {
   MAX_SALARY_GBP,
   normalizeJobSpecUrl,
   parseSalaryInput,
+  SPONSOR_PRICE_GBP_MONTHLY,
+  SponsorRequestSchema,
   sanitizeAsciiForSubject,
   sanitizeRoleForApplicantEmail,
 } from './index';
@@ -211,6 +213,91 @@ describe('ApplyRequestSchema', () => {
         arrangement: 'remote',
         pitch: 'x'.repeat(401),
         isRealJob: true,
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+  });
+});
+
+describe('SponsorRequestSchema', () => {
+  const decode = Schema.decodeUnknownSync(SponsorRequestSchema);
+
+  it('trims valid sponsor enquiry payloads and allows an optional note', () => {
+    expect(SPONSOR_PRICE_GBP_MONTHLY).toBe(200);
+    const minimal = decode({
+      submissionId: '550e8400-e29b-41d4-a716-446655440000',
+      email: '  founder@acme.example ',
+      brandName: '  Acme Tools ',
+      websiteUrl: '  https://acme.example/ ',
+      turnstileToken: '  tok-123 ',
+    });
+    expect(minimal.email).toBe('founder@acme.example');
+    expect(minimal.brandName).toBe('Acme Tools');
+    expect(minimal.websiteUrl).toBe('https://acme.example/');
+    expect(minimal.note).toBeUndefined();
+
+    const withNote = decode({
+      submissionId: '550e8400-e29b-41d4-a716-446655440000',
+      email: 'founder@acme.example',
+      brandName: 'Acme Tools',
+      websiteUrl: 'https://acme.example',
+      iconUrl: '  https://acme.dynm.link/icon.svg ',
+      note: '  Starting January please.\nTwo months preferred.  ',
+      turnstileToken: 'tok-123',
+    });
+    expect(withNote.iconUrl).toBe('https://acme.dynm.link/icon.svg');
+    expect(withNote.note).toBe('Starting January please.\nTwo months preferred.');
+  });
+
+  it('rejects bad emails, non-http(s) links, control characters, and overlong notes', () => {
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'not-an-email',
+        brandName: 'Acme',
+        websiteUrl: 'https://acme.example',
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'founder@acme.example',
+        brandName: 'Acme',
+        websiteUrl: 'javascript:alert(1)',
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'founder@acme.example',
+        brandName: 'Acme\r\nBcc: evil@example.com',
+        websiteUrl: 'https://acme.example',
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'founder@acme.example',
+        brandName: 'Acme',
+        websiteUrl: 'https://acme.example',
+        iconUrl: 'data:image/svg+xml,<svg/>',
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'founder@acme.example',
+        brandName: 'Acme',
+        websiteUrl: 'https://acme.example',
+        note: 'x'.repeat(401),
         turnstileToken: 'tok',
       }),
     ).toThrow();

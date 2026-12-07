@@ -161,10 +161,13 @@ export const LazyStage = <P extends object>({
   readonly wrap?: (node: ReactNode) => ReactNode;
 }) => {
   const [attempt, setAttempt] = useState(0);
-  const Cached = stage.getCached();
+  // Lock the initial tree branch per mount so a lazy chunk resolving into the module cache never
+  // swaps `<Suspense><LazyComponent /></Suspense>` for `<Cached />` mid-mount and wipes state.
+  const [initialCached] = useState(() => stage.getCached());
   const renderNode = (node: ReactNode) => (wrap === undefined ? node : wrap(node));
 
-  if (Cached !== undefined) {
+  if (initialCached !== undefined) {
+    const Cached = initialCached;
     return (
       <StageErrorBoundary
         onRetry={() => setAttempt(count => count + 1)}

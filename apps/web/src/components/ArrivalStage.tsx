@@ -13,7 +13,7 @@ const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
  */
 export const ArrivalStage = ({ reducedMotion = false }: { readonly reducedMotion?: boolean }) => (
   <motion.div
-    className="pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-between px-5 pt-[max(26px,3.6vh)] pb-2.5 text-center min-[900px]:pt-[max(28px,3.4vh)] min-[900px]:pb-3"
+    className="pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-between px-5 pt-[calc(var(--sponsor-bar-h)+max(14px,2vh))] pb-2.5 text-center min-[900px]:pt-[calc(var(--sponsor-bar-h)+max(16px,2vh))] min-[900px]:pb-3"
     initial={reducedMotion ? false : { opacity: 0 }}
     animate={{ opacity: 1, transition: { duration: reducedMotion ? 0 : 0.36, ease: ENTER_EASE } }}
     exit={

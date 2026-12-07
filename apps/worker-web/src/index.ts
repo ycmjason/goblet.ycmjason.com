@@ -11,6 +11,9 @@ import {
   PayloadTooLargeError,
   RateLimitedError,
   ServiceUnavailableError,
+  type SponsorRequest,
+  SponsorRequestSchema,
+  type SponsorResponse,
   TurnstileError,
 } from '@goblet/api';
 import * as Clock from 'effect/Clock';
@@ -23,14 +26,16 @@ import { loadAppConfig, loadPublicConfig, type WorkerEnv } from './config';
 import { hmacIpHash, normalizeClientIp } from './crypto';
 import { purgeExpiredIpHashes, submitApplicationAtomic } from './db';
 import { handleDecideRequest } from './decide';
+import { renderSponsorOwnerEmail } from './emails';
 import { clientIp, isCrossSite, readBodyWithCap } from './http';
 import { getDevEmails } from './mail';
-import { drainOutbox } from './outbox';
+import { drainOutbox, sendWithGlobalLease } from './outbox';
 import { verifyTurnstile } from './turnstile';
 
 export type { WorkerEnv } from './config';
 
 export const APPLY_DRAIN = { maxJobs: 2, allowWaitMs: 3_500 } as const;
+export const SPONSOR_LEASE_WAIT_MS = 5_000;
 export const CRON_DRAIN = { maxJobs: 20, allowWaitMs: 45_000 } as const;
 
 export const API_MESSAGES = {
@@ -48,6 +53,10 @@ export const API_MESSAGES = {
   methodNotAllowed: 'This endpoint does not accept that method.',
   submissionConflict:
     'This application draft has changed since it was sent. Fold and throw again to submit the updated version.',
+  sponsorBurst:
+    'Too many sponsor enquiries from this connection just now. Wait a minute, then try again.',
+  sponsorInvalid: 'Some fields in this enquiry are not valid.',
+  sponsorUnavailable: 'Something went wrong while sending your enquiry. Try again in a moment.',
 } as const;
 
 const API_HEADERS = {
@@ -125,6 +134,29 @@ const decodeApplyRequest = (input: unknown): Effect.Effect<ApplyRequest, Invalid
     }),
   );
 
+const SPONSOR_FIELDS: ReadonlySet<string> = new Set([
+  'email',
+  'brandName',
+  'websiteUrl',
+  'iconUrl',
+  'note',
+  'turnstileToken',
+  'submissionId',
+]);
+
+const decodeSponsorRequest = (input: unknown): Effect.Effect<SponsorRequest, InvalidRequestError> =>
+  Schema.decodeUnknownEffect(SponsorRequestSchema)(input, { errors: 'first' }).pipe(
+    Effect.mapError(error => {
+      const first = formatIssues(error.issue).issues[0];
+      const key = first?.path?.[0];
+      const field = typeof key === 'string' && SPONSOR_FIELDS.has(key) ? key : undefined;
+      return new InvalidRequestError({
+        message: API_MESSAGES.sponsorInvalid,
+        ...(field === undefined ? {} : { field: field as InvalidRequestError['field'] }),
+      });
+    }),
+  );
+
 const invalidJson: unique symbol = Symbol('invalidJson');
 
 const parseJson = (text: string): unknown => {
@@ -140,7 +172,8 @@ const checkRateLimit = (binding: RateLimit | undefined, key: string): Effect.Eff
     ? Effect.succeed(true)
     : Effect.tryPromise(() => binding.limit({ key })).pipe(
         Effect.map(result => result.success),
-        // Fail open on binding hiccups: D1 quotas still bound abuse downstream.
+        // Fail open on binding hiccups (`POST /api/apply` also enforces D1 quotas downstream;
+        // `POST /api/sponsor` still requires a single-use Turnstile token).
         Effect.orElseSucceed(() => true),
       );
 
@@ -281,6 +314,105 @@ const handleApply = (
     return json(200, response);
   });
 
+const handleSponsor = (request: Request, env: WorkerEnv): Effect.Effect<Response> =>
+  Effect.gen(function* () {
+    const publicConfig = loadPublicConfig(env);
+    const origin = request.headers.get('origin');
+    if (isCrossSite(request) || origin === null || !publicConfig.allowedOrigins.has(origin)) {
+      return errorResponse(new ForbiddenOriginError({ message: API_MESSAGES.forbiddenOrigin }));
+    }
+
+    const rawIp = clientIp(request);
+    const rateKey = `sponsor:${normalizeClientIp(rawIp)}`;
+    const burstOk = yield* checkRateLimit(env.APPLY_BURST_LIMIT, rateKey);
+    const minuteOk = burstOk ? yield* checkRateLimit(env.APPLY_MINUTE_LIMIT, rateKey) : false;
+    if (!burstOk || !minuteOk) {
+      return errorResponse(
+        new RateLimitedError({ message: API_MESSAGES.sponsorBurst, scope: 'burst' }),
+        { 'Retry-After': '60' },
+      );
+    }
+
+    const configResult = yield* Effect.result(loadAppConfig(env));
+    if (configResult._tag === 'Failure') {
+      yield* Effect.logError('sponsor enquiry misconfigured').pipe(
+        Effect.annotateLogs({ problems: configResult.failure.problems.join(',') }),
+      );
+      return errorResponse(
+        new ServiceUnavailableError({
+          message: API_MESSAGES.misconfigured,
+          reason: 'misconfigured',
+        }),
+      );
+    }
+    const config = configResult.success;
+
+    const body = yield* readBodyWithCap(request, MAX_REQUEST_BYTES);
+    if (body._tag === 'TooLarge') {
+      return errorResponse(new PayloadTooLargeError({ message: API_MESSAGES.tooLarge }));
+    }
+    if (body._tag === 'Unreadable') {
+      return errorResponse(new InvalidRequestError({ message: API_MESSAGES.invalidJson }));
+    }
+
+    const payload = parseJson(body.text);
+    if (payload === invalidJson) {
+      return errorResponse(new InvalidRequestError({ message: API_MESSAGES.invalidJson }));
+    }
+
+    const decoded = yield* Effect.result(decodeSponsorRequest(payload));
+    if (decoded._tag === 'Failure') {
+      return errorResponse(decoded.failure);
+    }
+    const parsed = decoded.success;
+
+    // Omit `idempotencyKey` so Cloudflare Turnstile treats the token as strictly single-use
+    // (`POST /api/sponsor` does not store a submission table for server-side replay dedup).
+    const turnstile = yield* Effect.result(
+      verifyTurnstile({
+        secret: config.turnstileSecretKey,
+        token: parsed.turnstileToken,
+        remoteIp: rawIp === '' ? null : rawIp,
+        expectedHost: config.turnstileExpectedHost,
+      }),
+    );
+    if (turnstile._tag === 'Failure') {
+      return errorResponse(turnstile.failure);
+    }
+
+    const sentAtMs = yield* Clock.currentTimeMillis;
+    const shortId = parsed.submissionId.replaceAll('-', '').slice(0, 6).toLowerCase();
+    const email = renderSponsorOwnerEmail({
+      shortId,
+      email: parsed.email,
+      brandName: parsed.brandName,
+      websiteUrl: parsed.websiteUrl,
+      iconUrl: parsed.iconUrl ?? '',
+      note: parsed.note ?? '',
+      sentAtMs,
+      ownerEmail: config.ownerEmail,
+    });
+    const sendOutcome = yield* Effect.result(
+      sendWithGlobalLease(env.GOBLET_DB, config, email, SPONSOR_LEASE_WAIT_MS),
+    );
+    if (sendOutcome._tag === 'Failure' || sendOutcome.success._tag !== 'Sent') {
+      const outcomeTag =
+        sendOutcome._tag === 'Failure' ? sendOutcome.failure.operation : sendOutcome.success._tag;
+      yield* Effect.logWarning('sponsor enquiry email failed').pipe(
+        Effect.annotateLogs({ outcome: outcomeTag, shortId }),
+      );
+      return errorResponse(
+        new ServiceUnavailableError({
+          message: API_MESSAGES.sponsorUnavailable,
+          reason: 'unavailable',
+        }),
+      );
+    }
+
+    const response: SponsorResponse = { received: true, email: parsed.email };
+    return json(200, response);
+  });
+
 const handleApi = (
   request: Request,
   env: WorkerEnv,
@@ -300,6 +432,18 @@ const handleApi = (
       );
     }
     return handleApply(request, env, ctx, run);
+  }
+  if (url.pathname === '/api/sponsor') {
+    if (method !== 'POST') {
+      return Effect.succeed(
+        json(
+          405,
+          { code: 'MethodNotAllowed', message: API_MESSAGES.methodNotAllowed },
+          { Allow: 'POST' },
+        ),
+      );
+    }
+    return handleSponsor(request, env);
   }
   if (url.pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
     const health: HealthResponse = { ok: true };

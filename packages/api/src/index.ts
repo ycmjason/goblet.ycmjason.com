@@ -27,6 +27,11 @@ export const MAX_SALARY_GBP = 100_000_000;
 export const MAX_TURNSTILE_TOKEN_CHARS = 4_096;
 export const MAX_CUSTOM_REJECTION_CHARS = 1_000;
 
+export const SPONSOR_PRICE_GBP_MONTHLY = 200;
+export const MAX_SPONSOR_BRAND_CHARS = 80;
+export const MAX_SPONSOR_URL_CHARS = 512;
+export const MAX_SPONSOR_NOTE_CHARS = 400;
+
 /** Max length for a role string echoed inside automatic applicant emails. */
 export const MAX_APPLICANT_SAFE_ROLE_CHARS = 60;
 
@@ -133,6 +138,12 @@ export const normalizeJobSpecUrl = (raw: string): string | null => {
 /** Returns whether `raw` is a valid optional external job-spec link. */
 export const isValidJobSpecUrl = (raw: string): boolean => normalizeJobSpecUrl(raw) !== null;
 
+/** Canonicalises an external `http(s)` URL without embedded credentials, or returns `null`. */
+export const normalizeExternalUrl = normalizeJobSpecUrl;
+
+/** Returns whether `raw` is a valid external `http(s)` URL without embedded credentials. */
+export const isValidExternalUrl = isValidJobSpecUrl;
+
 const replaceControlChars = (value: string, replacement: string): string => {
   let out = '';
   for (let i = 0; i < value.length; i += 1) {
@@ -193,6 +204,36 @@ export const ApplyFieldSchema = Schema.Literals([
 ]);
 export type ApplyField = typeof ApplyFieldSchema.Type;
 
+export const SponsorFieldSchema = Schema.Literals([
+  'email',
+  'brandName',
+  'websiteUrl',
+  'iconUrl',
+  'note',
+  'turnstileToken',
+  'submissionId',
+]);
+export type SponsorField = typeof SponsorFieldSchema.Type;
+
+export const RequestFieldSchema = Schema.Literals([
+  'email',
+  'company',
+  'senderRole',
+  'role',
+  'salaryGbp',
+  'arrangement',
+  'jobSpecUrl',
+  'pitch',
+  'isRealJob',
+  'brandName',
+  'websiteUrl',
+  'iconUrl',
+  'note',
+  'turnstileToken',
+  'submissionId',
+]);
+export type RequestField = typeof RequestFieldSchema.Type;
+
 export const RateLimitScopeSchema = Schema.Literals(['burst', 'email', 'ip']);
 export type RateLimitScope = typeof RateLimitScopeSchema.Type;
 
@@ -208,7 +249,7 @@ export class InvalidRequestError extends Schema.TaggedError<InvalidRequestError>
   'InvalidRequestError',
   {
     message: ErrorMessageSchema,
-    field: Schema.optionalKey(ApplyFieldSchema),
+    field: Schema.optionalKey(RequestFieldSchema),
   },
   { httpApiStatus: 400 },
 ) {}
@@ -289,6 +330,12 @@ const hasValidOptionalJobSpecUrl = Schema.makeFilter<string>(
     message: 'Enter a link starting with https:// or http://.',
   },
 );
+
+const hasValidRequiredExternalUrl = Schema.makeFilter<string>(isValidExternalUrl, {
+  identifier: 'ValidRequiredExternalUrl',
+  description: 'Must be a valid http(s) URL without credentials.',
+  message: 'Enter a link starting with https:// or http://.',
+});
 
 const hasNoUnsafePitchControlChars = Schema.makeFilter<string>(
   value => !containsUnsafeMultilineControlChars(value),
@@ -373,6 +420,54 @@ export const ApplyResponseSchema = Schema.Struct({
 }).annotate({ description: 'Uniform confirmation returned by `POST /api/apply`.' });
 export type ApplyResponse = typeof ApplyResponseSchema.Type;
 
+export const SponsorRequestSchema = Schema.Struct({
+  submissionId: SubmissionIdSchema,
+  email: Schema.Trim.pipe(
+    Schema.annotateEncoded({ description: 'Sponsor contact email address.' }),
+    Schema.check(hasValidEmailFormat),
+  ),
+  brandName: singleLineField('Product or company', MAX_SPONSOR_BRAND_CHARS),
+  websiteUrl: Schema.Trim.pipe(
+    Schema.annotateEncoded({
+      description: `Destination link for the sponsor slot (http/https, up to ${MAX_SPONSOR_URL_CHARS} characters).`,
+    }),
+    Schema.check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(MAX_SPONSOR_URL_CHARS),
+      hasValidRequiredExternalUrl,
+    ),
+  ),
+  iconUrl: Schema.optionalKey(
+    Schema.Trim.pipe(
+      Schema.annotateEncoded({
+        description: `Optional link to the square brand icon (http/https, up to ${MAX_SPONSOR_URL_CHARS} characters).`,
+      }),
+      Schema.check(Schema.isMaxLength(MAX_SPONSOR_URL_CHARS), hasValidOptionalJobSpecUrl),
+    ),
+  ),
+  note: Schema.optionalKey(
+    Schema.Trim.pipe(
+      Schema.annotateEncoded({
+        description: `Optional note (up to ${MAX_SPONSOR_NOTE_CHARS} characters).`,
+      }),
+      Schema.check(Schema.isMaxLength(MAX_SPONSOR_NOTE_CHARS), hasNoUnsafePitchControlChars),
+    ),
+  ),
+  turnstileToken: Schema.Trim.pipe(
+    Schema.annotateEncoded({ description: 'Single-use Cloudflare Turnstile verification token.' }),
+    Schema.check(Schema.isMinLength(1), Schema.isMaxLength(MAX_TURNSTILE_TOKEN_CHARS)),
+  ),
+}).annotate({ description: 'Payload accepted by `POST /api/sponsor`.' });
+export type SponsorRequest = typeof SponsorRequestSchema.Type;
+
+export const SponsorResponseSchema = Schema.Struct({
+  received: Schema.Literal(true),
+  email: Schema.String.annotate({
+    description: 'Normalized copy of the submitted contact email address.',
+  }),
+}).annotate({ description: 'Confirmation returned by `POST /api/sponsor`.' });
+export type SponsorResponse = typeof SponsorResponseSchema.Type;
+
 export const HealthResponseSchema = Schema.Struct({
   ok: Schema.Literal(true),
 });
@@ -399,6 +494,17 @@ export const ApplicationsGroup = HttpApiGroup.make('applications')
   )
   .middleware(ApplyAbuseGuard);
 
+export const SponsorsGroup = HttpApiGroup.make('sponsors')
+  .annotate(OpenApi.Title, 'Sponsors')
+  .add(
+    HttpApiEndpoint.post('enquire', '/api/sponsor', {
+      payload: SponsorRequestSchema,
+      success: SponsorResponseSchema,
+      error: [coded(TurnstileError), coded(ServiceUnavailableError)],
+    }),
+  )
+  .middleware(ApplyAbuseGuard);
+
 export const SystemGroup = HttpApiGroup.make('system')
   .annotate(OpenApi.Title, 'System')
   .add(
@@ -410,6 +516,7 @@ export const SystemGroup = HttpApiGroup.make('system')
 export const GobletApi = HttpApi.make('goblet')
   .annotate(OpenApi.Title, 'The Goblet of Fire API')
   .add(ApplicationsGroup)
+  .add(SponsorsGroup)
   .add(SystemGroup)
   .middleware(RequestValidation);
 

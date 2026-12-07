@@ -20,7 +20,8 @@ export interface TurnstileVerifyInput {
   readonly secret: Redacted.Redacted<string>;
   readonly token: string;
   readonly remoteIp: string | null;
-  readonly idempotencyKey: string;
+  /** Optional Cloudflare idempotency key; omit for single-use token routes without server dedup. */
+  readonly idempotencyKey?: string;
   /** Empty string disables the hostname check. */
   readonly expectedHost: string;
 }
@@ -40,8 +41,10 @@ export const verifyTurnstile = (input: TurnstileVerifyInput): Effect.Effect<void
     const body = new URLSearchParams({
       secret: Redacted.value(input.secret),
       response: input.token,
-      idempotency_key: input.idempotencyKey,
     });
+    if (input.idempotencyKey !== undefined && input.idempotencyKey !== '') {
+      body.set('idempotency_key', input.idempotencyKey);
+    }
     if (input.remoteIp !== null && input.remoteIp !== '') {
       body.set('remoteip', input.remoteIp);
     }
