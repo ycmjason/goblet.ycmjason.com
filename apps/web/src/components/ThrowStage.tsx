@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { BURNING, MISS_GRILL_TIERS, PRACTICE, SUBMIT_ERRORS, THROW, THROW_AGAIN } from '../copy';
 import { useStableCallback } from '../hooks/useStableCallback';
+import { gobletAudio } from '../lib/audio';
 import { prefetchSubmit, startSubmission } from '../lib/submission';
 import { turnstile } from '../lib/turnstile';
 import type { GobletEngine } from '../scene/engineTypes';
@@ -133,6 +134,7 @@ export const ThrowStage = ({
   const detachListenersRef = useRef<(() => void) | undefined>(undefined);
   const flightFrameRef = useRef(0);
   const returnTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const grazeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const burning = stage === 'burning';
   const paperWidth = foldedPaperWidth(width, height);
@@ -203,6 +205,10 @@ export const ThrowStage = ({
       clearTimeout(returnTimerRef.current);
       returnTimerRef.current = undefined;
     }
+    if (grazeTimerRef.current !== undefined) {
+      clearTimeout(grazeTimerRef.current);
+      grazeTimerRef.current = undefined;
+    }
     engineRef.current?.cancelPaper();
   }, [isStageActive, engineRef]);
 
@@ -219,7 +225,11 @@ export const ThrowStage = ({
     if (!staticRenderer || phase !== 'flying' || flightFrameRef.current !== 0) {
       return;
     }
-    // WebGL context lost mid-3D-flight: restore the resting paper so controls never stay locked.
+    // WebGL context lost mid-3D-flight: cancel any pending graze sound and restore the resting paper.
+    if (grazeTimerRef.current !== undefined) {
+      clearTimeout(grazeTimerRef.current);
+      grazeTimerRef.current = undefined;
+    }
     setPhase('ready');
   }, [staticRenderer, phase]);
 
@@ -229,6 +239,9 @@ export const ThrowStage = ({
       cancelAnimationFrame(flightFrameRef.current);
       if (returnTimerRef.current !== undefined) {
         clearTimeout(returnTimerRef.current);
+      }
+      if (grazeTimerRef.current !== undefined) {
+        clearTimeout(grazeTimerRef.current);
       }
       engineRef.current?.cancelPaper();
     },
@@ -359,9 +372,28 @@ export const ThrowStage = ({
       }
       setDragOffset(undefined);
 
+      if (grazeTimerRef.current !== undefined) {
+        clearTimeout(grazeTimerRef.current);
+        grazeTimerRef.current = undefined;
+      }
+      gobletAudio.playThrow();
+
       if (reducedMotion) {
+        if (trajectory.grazed) {
+          gobletAudio.playRimGraze();
+        }
         completeThrow(trajectory, false, launchedPractice);
         return;
+      }
+
+      if (trajectory.grazed) {
+        const delayMs = Math.max(0, Math.round(trajectory.eventTime * 1000));
+        grazeTimerRef.current = setTimeout(() => {
+          grazeTimerRef.current = undefined;
+          if (gobletStore.getState().stage === 'throw') {
+            gobletAudio.playRimGraze();
+          }
+        }, delayMs);
       }
 
       phaseRef.current = 'flying';

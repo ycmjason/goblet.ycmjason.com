@@ -22,6 +22,26 @@ export const HALL = {
   utilityGithub: 'GitHub',
 } as const;
 
+export const AUDIO = {
+  promptHeading: 'Sound on?',
+  promptNote: 'A cappella music and fire ambience',
+  promptYes: 'Yes',
+  promptNo: 'No',
+  controlsGroup: 'Sound controls',
+  bgmShort: 'BGM',
+  sfxShort: 'SFX',
+  bgmLabel: 'Background music (BGM)',
+  sfxLabel: 'Sound effects (SFX)',
+  muteBgm: 'Mute background music',
+  unmuteBgm: 'Unmute background music',
+  muteSfx: 'Mute sound effects',
+  unmuteSfx: 'Unmute sound effects',
+  bgmOnAnnouncement: 'Background music on.',
+  bgmOffAnnouncement: 'Background music muted.',
+  sfxOnAnnouncement: 'Sound effects on.',
+  sfxOffAnnouncement: 'Sound effects muted.',
+} as const;
+
 export const SENDER_ROLE_OPTIONS = [
   'Founder / co-founder',
   'CEO',

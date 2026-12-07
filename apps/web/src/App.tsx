@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApplicationSheet } from './components/ApplicationSheet';
 import { ArrivalStage } from './components/ArrivalStage';
+import { AudioControls } from './components/AudioControls';
 import { type FoldOriginRect, FoldTransition } from './components/FoldTransition';
 import { GobletCanvas } from './components/GobletCanvas';
 import { GobletFallback } from './components/GobletFallback';
@@ -9,6 +10,7 @@ import { HallBackdrop } from './components/HallBackdrop';
 import { Lockup, UtilityLinks, Whisper } from './components/HallChrome';
 import { HumanCheckOverlay } from './components/HumanCheckOverlay';
 import { ReceiptSheet } from './components/ReceiptSheet';
+import { SoundPrompt } from './components/SoundPrompt';
 import { ThrowStage } from './components/ThrowStage';
 import { TurnstileHost } from './components/TurnstileHost';
 import { useHumanCheckOpen } from './hooks/useHumanCheckOpen';
@@ -18,6 +20,7 @@ import {
   usePrefersReducedMotion,
 } from './hooks/useMediaQuery';
 import { useViewport } from './hooks/useViewport';
+import { gobletAudio } from './lib/audio';
 import type { EngineMode, GobletEngine } from './scene/engineTypes';
 import {
   computeHallLayout,
@@ -25,6 +28,7 @@ import {
   desktopSheetWidth,
   SHEET_MARGIN,
 } from './scene/layout';
+import { audioStore, useAudio } from './store/audioStore';
 import { gobletStore, type Stage, useGoblet } from './store/gobletStore';
 
 const ENGINE_MODE: Readonly<Record<Stage, EngineMode>> = {
@@ -47,6 +51,9 @@ export const App = () => {
   const stage = useGoblet(state => state.stage);
   const practice = useGoblet(state => state.practice);
   const draft = useGoblet(state => state.draft);
+  const soundPrompted = useAudio(state => state.prompted);
+  const bgmMuted = useAudio(state => state.bgmMuted);
+  const sfxMuted = useAudio(state => state.sfxMuted);
   const { width, height } = useViewport();
   const isDesktop = width >= DESKTOP_MIN_WIDTH;
   const coarse = useMediaQuery(COARSE_POINTER_QUERY);
@@ -60,6 +67,8 @@ export const App = () => {
   const warmTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const foldOriginRef = useRef<FoldOriginRect | undefined>(undefined);
   const humanCheckOpen = useHumanCheckOpen();
+  const soundPromptOpen = !soundPrompted && stage === 'arrival';
+  const showAudioControls = soundPrompted && stage === 'arrival';
 
   const layout = useMemo(() => computeHallLayout(width, height, stage), [width, height, stage]);
   const warm = stage === 'burning' || fallbackWarm;
@@ -114,8 +123,40 @@ export const App = () => {
     setWebglUnavailable(true);
     setRenderer('fallback');
   }, []);
+  const onChooseSound = useCallback((enabled: boolean) => {
+    audioStore.getState().chooseSound(enabled);
+    gobletAudio.setMuted(!enabled, !enabled);
+  }, []);
+
+  const onToggleBgm = useCallback(() => {
+    audioStore.getState().toggleBgm();
+    const { bgmMuted: nextBgm, sfxMuted: nextSfx } = audioStore.getState();
+    gobletAudio.setMuted(nextBgm, nextSfx);
+  }, []);
+
+  const onToggleSfx = useCallback(() => {
+    audioStore.getState().toggleSfx();
+    const { bgmMuted: nextBgm, sfxMuted: nextSfx } = audioStore.getState();
+    gobletAudio.setMuted(nextBgm, nextSfx);
+  }, []);
+
+  useEffect(() => {
+    gobletAudio.setMode(ENGINE_MODE[stage]);
+  }, [stage]);
+
+  useEffect(() => {
+    const { bgmMuted: initialBgm, sfxMuted: initialSfx } = audioStore.getState();
+    if (!initialBgm || !initialSfx) {
+      gobletAudio.setMuted(initialBgm, initialSfx);
+    }
+    return () => {
+      gobletAudio.setMuted(true, true);
+    };
+  }, []);
+
   const onIgnite = useCallback((warmPulse = false) => {
     engineRef.current?.ignite(warmPulse);
+    gobletAudio.playIgnite(warmPulse);
     if (warmPulse && engineRef.current === undefined) {
       if (warmTimerRef.current !== undefined) {
         clearTimeout(warmTimerRef.current);
@@ -269,8 +310,8 @@ export const App = () => {
       data-idle-outline={idleOutline ? 'true' : 'false'}
       style={rootStyle}
     >
-      {/* While the human check is up, everything but the overlay and the widget is inert. */}
-      <div inert={humanCheckOpen}>
+      {/* While a modal overlay is up, everything behind it stays inert. */}
+      <div inert={humanCheckOpen || soundPromptOpen}>
         <HallBackdrop
           layout={layout}
           warm={warm}
@@ -425,6 +466,20 @@ export const App = () => {
           ) : null}
         </AnimatePresence>
 
+        <AnimatePresence>
+          {showAudioControls ? (
+            <AudioControls
+              key="audio-controls"
+              bgmMuted={bgmMuted}
+              sfxMuted={sfxMuted}
+              isDesktop={isDesktop}
+              reducedMotion={reducedMotion}
+              onToggleBgm={onToggleBgm}
+              onToggleSfx={onToggleSfx}
+            />
+          ) : null}
+        </AnimatePresence>
+
         <AnimatePresence custom={stage}>
           {stage === 'form' ? (
             <motion.div
@@ -556,6 +611,7 @@ export const App = () => {
       </div>
 
       <TurnstileHost />
+      <SoundPrompt open={soundPromptOpen} reducedMotion={reducedMotion} onChoose={onChooseSound} />
       <HumanCheckOverlay open={humanCheckOpen} reducedMotion={reducedMotion} />
     </div>
   );

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUDIO,
   BURNING,
   DIRECTIONAL_TAGS,
   FORM,
@@ -85,6 +86,7 @@ describe('public web copy invariants', () => {
   it('stays emoji-free, never says "slip", capitalises Goblet, and omits arrival text hints', () => {
     const all = collectStrings([
       HALL,
+      AUDIO,
       FORM,
       SENDER_ROLE_OPTIONS,
       THROW,
