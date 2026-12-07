@@ -9,6 +9,102 @@
       content="Want to hire Jason Yu? Fill out an application, fold it, and throw it into the Goblet of Fire. Any role welcome — real or fictional. Outcome by email."
     >
     <meta name="theme-color" content="#08090d">
+    <meta name="color-scheme" content="dark">
+    <!--
+      The hall shell: painted before any script runs, and kept for the whole visit as the dark base
+      of the Great Hall. While the 3D hall loads, its ember breathes where the Goblet will stand.
+      The formulas mirror `computeHallLayout(width, height, 'arrival')` (`hallShell.test.ts`).
+    -->
+    <style>
+    html,
+    body {
+      margin: 0;
+      background: #08090d;
+    }
+    #hall-shell {
+      --shell-x: 50vw;
+      --shell-y: 42.5dvh;
+      --shell-u: clamp(35px, min(13.333333vw, 6.157635dvh), 70px);
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: linear-gradient(180deg, #0b0e16 0%, #07080c 70%, #050609 100%);
+    }
+    @media (min-width: 900px) {
+      #hall-shell {
+        --shell-y: 37dvh;
+        --shell-u: clamp(46px, min(7.777778dvh, 4.861111vw), 90px);
+      }
+    }
+    #hall-shell .shell-glow {
+      position: absolute;
+      left: var(--shell-x);
+      top: calc(var(--shell-y) - 0.6 * var(--shell-u));
+      transition:
+        opacity 550ms cubic-bezier(0.22, 0.7, 0.2, 1),
+        visibility 0s linear 0s;
+    }
+    #hall-shell .shell-ember {
+      position: absolute;
+      left: calc(-4.5 * var(--shell-u));
+      top: calc(-4.5 * var(--shell-u));
+      width: calc(9 * var(--shell-u));
+      height: calc(9 * var(--shell-u));
+      background:
+        radial-gradient(
+          ellipse 5.5% 9% at 50% 53%,
+          rgba(219, 238, 255, 0.36) 0%,
+          rgba(91, 200, 255, 0.2) 45%,
+          rgba(91, 200, 255, 0) 100%
+        ),
+        radial-gradient(
+          ellipse 22% 26% at 50% 49%,
+          rgba(91, 200, 255, 0.16) 0%,
+          rgba(30, 108, 255, 0.1) 45%,
+          rgba(30, 108, 255, 0) 100%
+        ),
+        radial-gradient(
+          circle closest-side,
+          rgba(30, 108, 255, 0.13) 0%,
+          rgba(30, 108, 255, 0.05) 42%,
+          rgba(30, 108, 255, 0) 100%
+        );
+      will-change: opacity, transform;
+      animation: shell-breathe 3.4s ease-in-out infinite alternate;
+    }
+    @keyframes shell-breathe {
+      from {
+        opacity: 0.62;
+        transform: scale(0.94);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1.04);
+      }
+    }
+    html[data-renderer="webgl"] #hall-shell .shell-glow,
+    html[data-renderer="fallback"] #hall-shell .shell-glow,
+    html[data-stage]:not([data-stage="arrival"]) #hall-shell .shell-glow {
+      opacity: 0;
+      visibility: hidden;
+      transition:
+        opacity 550ms cubic-bezier(0.22, 0.7, 0.2, 1),
+        visibility 0s linear 550ms;
+    }
+    html[data-renderer="webgl"] #hall-shell .shell-ember,
+    html[data-renderer="fallback"] #hall-shell .shell-ember,
+    html[data-stage]:not([data-stage="arrival"]) #hall-shell .shell-ember {
+      animation-play-state: paused;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #hall-shell .shell-ember {
+        animation: none;
+        opacity: 0;
+      }
+    }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <meta property="og:site_name" content="The Goblet of Fire">
     <meta property="og:type" content="website">
@@ -29,6 +125,9 @@
     <meta name="twitter:card" content="summary_large_image">
   </head>
   <body>
+    <div id="hall-shell" aria-hidden="true">
+      <div class="shell-glow"><div class="shell-ember"></div></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

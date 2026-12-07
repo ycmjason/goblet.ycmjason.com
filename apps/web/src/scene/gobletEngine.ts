@@ -1,107 +1,49 @@
 /**
- * The lazily loaded Three.js Great Hall: a 12-bay Gothic stone chamber encircling a hand-carved
- * wooden Goblet with a gilt rune band on a fluted stone drum, burning with a volumetric GLSL flame
- * above the Age Line on dark flagstones.
+ * The lazily loaded Three.js Great Hall: a Gothic stone chamber hung with floating candles, and at
+ * its heart the carved wooden Goblet, burning with cold blue fire inside the Age Line.
  *
- * Includes damped 360° orbit + wheel/pinch zoom in `arrival`, raycast hover/click with a seamless
- * cup-only inverted-hull silhouette outline glow, animated camera perspective into the Paper-Toss
- * lane, and a depth-occluded 3D quarter-folded paper projectile.
+ * This module is the orchestrator. It owns the renderer, the HDR post chain, the camera rig
+ * (damped 360° orbit + wheel/pinch zoom in `arrival`, raycast hover/click, the glide into the
+ * Paper-Toss lane), the clock, and the handful of numbers every part of the hall animates from
+ * (`burn`, `ignite`, `awake`, ...). The hall itself is built by its neighbours: `hall.ts`,
+ * `candles.ts`, `goblet.ts`, `flame.ts`, `ageLine.ts`, `lights.ts` and `paper.ts`.
  *
- * Plain TypeScript (no Effect): this is a render loop. Loaded with `import()` after first paint so
- * `three` stays in its own chunk.
+ * Plain TypeScript (no Effect): this is a render loop. `three` stays in its own chunk: the page
+ * preloads it at low priority from the HTML and imports it as soon as the canvas mounts. The engine
+ * is built synchronously, but the first frame waits until every shader has compiled in parallel in
+ * the background (`onFirstFrame`), so the page never stalls on a first render.
  */
 import {
-  AdditiveBlending,
-  AmbientLight,
-  BackSide,
-  BoxGeometry,
-  BufferAttribute,
-  BufferGeometry,
-  CircleGeometry,
   Color,
-  CylinderGeometry,
-  DirectionalLight,
-  DoubleSide,
-  DynamicDrawUsage,
-  ExtrudeGeometry,
   FogExp2,
-  FrontSide,
-  Group,
-  HemisphereLight,
-  InstancedMesh,
-  LatheGeometry,
-  type Material,
   MathUtils,
-  Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  NoBlending,
-  Object3D,
-  Path,
   PerspectiveCamera,
-  PlaneGeometry,
-  PMREMGenerator,
-  PointLight,
-  Points,
-  QuadraticBezierCurve3,
   Raycaster,
   Scene,
-  ShaderMaterial,
-  Shape,
-  SphereGeometry,
-  SRGBColorSpace,
-  TextureLoader,
-  TorusGeometry,
-  TubeGeometry,
   Vector2,
   Vector3,
   WebGLRenderer,
-  type WebGLRenderTarget,
 } from 'three';
-import goldUrl from '../assets/gold.webp';
 import paperUrl from '../assets/paper.webp';
+import { createAgeLine } from './ageLine';
+import { createCandles } from './candles';
 import type { CreateGobletEngine, EngineMode, GobletEngine } from './engineTypes';
-import { DENSE, RUNE_BAND, radiusAt } from './gobletProfile';
-import { FOLDED_PAPER_RATIO, type HallLayout } from './layout';
-import {
-  DEFAULT_LAUNCH_POS,
-  sampleTrajectory,
-  type ThrowTrajectory3D,
-  type Vec3,
-  WORLD_RIM_Y,
-} from './resolveThrow';
-import {
-  CUP_FRESNEL_FRAGMENT,
-  CUP_FRESNEL_VERTEX,
-  CUP_OUTLINE_FRAGMENT,
-  CUP_OUTLINE_VERTEX,
-  DUST_FRAGMENT,
-  DUST_VERTEX,
-  FLAME_FRAGMENT,
-  FLAME_VERTEX,
-  FLOOR_FRAGMENT,
-  FLOOR_VERTEX,
-  GLOW_FRAGMENT,
-  MOUTH_FRAGMENT,
-  MOUTH_VORTEX_FRAGMENT,
-  SHADOW_FRAGMENT,
-  SPARK_FRAGMENT,
-  SPARK_VERTEX,
-  WINDOW_FRAGMENT,
-} from './shaders';
-import {
-  createAshlarTextures,
-  createFlagstoneTextures,
-  createFoldedPaperTexture,
-  createRuneTexture,
-  createStoneTexture,
-  createWoodTextures,
-  seeded,
-} from './textures';
+import { createFlame } from './flame';
+import { createGoblet } from './goblet';
+import { CHAMBER_RADIUS, createHall } from './hall';
+import type { HallLayout } from './layout';
+import { createEnvironment, createLights } from './lights';
+import { createMoonlight } from './moonlight';
+import { createNoiseTexture } from './noise';
+import { createPaper, PAPER_WORLD_WIDTH } from './paper';
+import { createPostFx, supportsHdrTargets } from './postfx';
+import { createQualityGovernor, edgeSamplesFor, pixelRatioFor, qualityTiers } from './quality';
+import { DEFAULT_LAUNCH_POS, type Vec3, WORLD_RIM_Y } from './resolveThrow';
+import type { BuildContext, Disposable, Frame } from './sceneParts';
+import { createHallTextures } from './textures';
 
 /** World units are sketch units / 100. The floor is y = 0. */
 const RIM_Y = WORLD_RIM_Y;
-const UNIT = 0.01;
 const BASE_FOV = 30;
 const AIMING_FOV = 41;
 const BURNING_FOV = 36;
@@ -113,331 +55,30 @@ const MIN_ELEVATION = 0.06;
 const MAX_ELEVATION = 0.95;
 const MIN_DIST_SCALE = 0.55;
 const MAX_DIST_SCALE = 1.65;
-const AGE_LINE_RADIUS = 2.55;
-const CHAMBER_BAYS = 12;
-const CHAMBER_RADIUS = 23.0;
-const PAPER_WORLD_WIDTH = 0.88;
-const PAPER_WORLD_HEIGHT = PAPER_WORLD_WIDTH * FOLDED_PAPER_RATIO;
 const CLICK_MAX_TRAVEL_PX = 8;
 const INTERACT_MIN_TRAVEL_PX = 4;
-const CUP_SEGMENTS = 156;
-const HALL_BG = 0x06070b;
+
+/** The haze the far walls sink into: deep blue at rest, ember-brown while an application burns. */
+const FOG_DENSITY = 0.0135;
+const HAZE_REST = new Color(0.006, 0.011, 0.028);
+const HAZE_BURNING = new Color(0.03, 0.012, 0.006);
+const EXPOSURE = 1.0;
+const BLOOM = 0.9;
+
+/** Once woken, the hall comes alive over this long: flame, Age Line, runes, then candles. */
+const AWAKE_DELAY_S = 0.25;
+const AWAKE_DURATION_S = 2.8;
+/** A sleeping hall is watched from a little further off; the camera leans in as it wakes. */
+const ASLEEP_DISTANCE = 1.07;
+/** Left alone, the fire gathers itself and flares every so often. */
+const IDLE_FLARE_MIN_GAP_S = 7;
+const IDLE_FLARE_MAX_GAP_S = 13;
+/** While an application burns, rings of light keep rolling out across the floor. */
+const BURNING_PULSE_GAP_S = 1.5;
 
 const wrapAngle = (radians: number): number => {
   const twoPi = Math.PI * 2;
   return ((((radians + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
-};
-
-/** Smooth, seam-safe pseudo-noise around the cup (integer angular frequencies). */
-const carveNoise = (theta: number, y: number): number =>
-  0.5 * Math.sin(3 * theta + 1.7 * y) * Math.cos(5 * theta - 2.3 * y) +
-  0.3 * Math.sin(7 * theta + 4.1 * y + 1.3) +
-  0.2 * Math.cos(11 * theta - 3.3 * y + 0.4);
-
-const FACETS = 13;
-
-/** Hand-hewn faceting and wobble, fading out across the rune band and the lip. */
-const carveRadius = (radius: number, theta: number, y: number): number => {
-  const depth = (RIM_Y - y) / UNIT;
-  if (radius < 0.02) {
-    return radius;
-  }
-  const inBand = depth > RUNE_BAND[0] - 4 && depth < RUNE_BAND[1] + 4;
-  const nearLip = depth < 10;
-  const wobble = inBand || nearLip ? 0 : (depth < 206 ? 0.016 : 0.009) * carveNoise(theta, y);
-  let facet = 1;
-  if (depth > 62 && depth < 200) {
-    const twisted = theta + Math.sin(y * 1.9) * 0.04;
-    const sector = (Math.PI * 2) / FACETS;
-    const local = (((twisted % sector) + sector) % sector) - sector / 2;
-    const flat = Math.cos(sector / 2) / Math.cos(local);
-    const blend = Math.min(1, (depth - 62) / 20) * Math.min(1, (200 - depth) / 20);
-    facet = 1 + (flat - 1) * blend * 0.9;
-  }
-  return radius * facet * (1 + wobble);
-};
-
-const applyCarving = (geometry: LatheGeometry): void => {
-  const position = geometry.getAttribute('position');
-  for (let i = 0; i < position.count; i += 1) {
-    const x = position.getX(i);
-    const y = position.getY(i);
-    const z = position.getZ(i);
-    const radius = Math.hypot(x, z);
-    const theta = Math.atan2(z, x);
-    const carved = carveRadius(radius, theta, y);
-    const k = radius > 0 ? carved / radius : 1;
-    position.setXYZ(i, x * k, y, z * k);
-  }
-};
-
-/** Welds normal vectors along the `theta = 0 / 2π` seam of a `LatheGeometry` (no crack splits). */
-const weldLatheSeamNormals = (
-  geometry: LatheGeometry,
-  ringSize: number,
-  segments: number,
-): void => {
-  const normal = geometry.getAttribute('normal');
-  const a = new Vector3();
-  const b = new Vector3();
-  for (let r = 0; r < ringSize; r += 1) {
-    const i0 = r;
-    const i1 = segments * ringSize + r;
-    a.fromBufferAttribute(normal, i0);
-    b.fromBufferAttribute(normal, i1);
-    a.add(b).normalize();
-    normal.setXYZ(i0, a.x, a.y, a.z);
-    normal.setXYZ(i1, a.x, a.y, a.z);
-  }
-  normal.needsUpdate = true;
-};
-
-/** Smooths vertex normals gently across neighbouring rings and sectors for crack-free hull extrusion. */
-const smoothLatheNormals = (
-  geometry: LatheGeometry,
-  ringSize: number,
-  segments: number,
-  passes: number,
-): void => {
-  const normal = geometry.getAttribute('normal');
-  const temp = new Float32Array(normal.count * 3);
-  for (let pass = 0; pass < passes; pass += 1) {
-    for (let s = 0; s <= segments; s += 1) {
-      const sPrev = s === 0 ? segments - 1 : s - 1;
-      const sNext = s === segments ? 1 : s + 1;
-      for (let r = 0; r < ringSize; r += 1) {
-        const rPrev = Math.max(0, r - 1);
-        const rNext = Math.min(ringSize - 1, r + 1);
-        const idx = s * ringSize + r;
-        let nx = normal.getX(idx) * 2;
-        let ny = normal.getY(idx) * 2;
-        let nz = normal.getZ(idx) * 2;
-        for (const nIdx of [
-          sPrev * ringSize + r,
-          sNext * ringSize + r,
-          s * ringSize + rPrev,
-          s * ringSize + rNext,
-        ]) {
-          nx += normal.getX(nIdx);
-          ny += normal.getY(nIdx);
-          nz += normal.getZ(nIdx);
-        }
-        const len = Math.hypot(nx, ny, nz) || 1;
-        temp[idx * 3] = nx / len;
-        temp[idx * 3 + 1] = ny / len;
-        temp[idx * 3 + 2] = nz / len;
-      }
-    }
-    for (let i = 0; i < normal.count; i += 1) {
-      normal.setXYZ(i, temp[i * 3] ?? 0, temp[i * 3 + 1] ?? 1, temp[i * 3 + 2] ?? 0);
-    }
-    weldLatheSeamNormals(geometry, ringSize, segments);
-  }
-};
-
-const buildCup = (): LatheGeometry => {
-  const outer: Vector2[] = [new Vector2(0.001, RIM_Y - 358 * UNIT)];
-  for (let i = DENSE.length - 1; i >= 0; i -= 1) {
-    const point = DENSE[i];
-    if (point !== undefined) {
-      outer.push(new Vector2(point[1] * UNIT, RIM_Y - point[0] * UNIT));
-    }
-  }
-  // Rounded lip, then down the inside of the bowl.
-  const lip = [
-    new Vector2(0.995, RIM_Y + 0.012),
-    new Vector2(0.975, RIM_Y + 0.02),
-    new Vector2(0.95, RIM_Y + 0.008),
-  ];
-  const inner: Vector2[] = [];
-  for (let depth = 6; depth <= 150; depth += 8) {
-    const wall = 0.055 + depth * 0.00012;
-    inner.push(new Vector2(Math.max(radiusAt(depth) * UNIT - wall, 0.05), RIM_Y - depth * UNIT));
-  }
-  inner.push(new Vector2(0.001, RIM_Y - 1.62));
-  const profile = [...outer, ...lip, ...inner];
-  const geometry = new LatheGeometry(profile, CUP_SEGMENTS);
-  applyCarving(geometry);
-  geometry.computeVertexNormals();
-  weldLatheSeamNormals(geometry, profile.length, CUP_SEGMENTS);
-  return geometry;
-};
-
-/**
- * Outer-silhouette geometry for the cup-only inverted-hull outline glow.
- * Welds seam normals, smooths across facets, and tapers `aTipFade` cleanly at the base & inner lip
- * so there are zero interior seam cracks or inner-bowl ring artefacts from any orbit elevation.
- */
-const buildCupOutlineGeometry = (): LatheGeometry => {
-  const profile: Vector2[] = [];
-  const fades: number[] = [];
-
-  // Tuck slightly under the foot, fading smoothly to zero at the flat pedestal contact.
-  profile.push(new Vector2(0.76, RIM_Y - 358 * UNIT));
-  fades.push(0);
-  profile.push(new Vector2(0.91, RIM_Y - 358 * UNIT));
-  fades.push(0.55);
-
-  for (let i = DENSE.length - 1; i >= 0; i -= 1) {
-    const point = DENSE[i];
-    if (point !== undefined) {
-      profile.push(new Vector2(point[1] * UNIT, RIM_Y - point[0] * UNIT));
-      fades.push(1);
-    }
-  }
-  // Roll smoothly over the outer rim lip and taper off right before the inner mouth cavity.
-  profile.push(new Vector2(1.002, RIM_Y + 0.012));
-  fades.push(0.92);
-  profile.push(new Vector2(0.982, RIM_Y + 0.022));
-  fades.push(0.55);
-  profile.push(new Vector2(0.954, RIM_Y + 0.01));
-  fades.push(0);
-
-  const segments = 128;
-  const geometry = new LatheGeometry(profile, segments);
-  applyCarving(geometry);
-  geometry.computeVertexNormals();
-  weldLatheSeamNormals(geometry, profile.length, segments);
-  smoothLatheNormals(geometry, profile.length, segments, 3);
-
-  const ringSize = profile.length;
-  const tipFade = new Float32Array((segments + 1) * ringSize);
-  for (let s = 0; s <= segments; s += 1) {
-    for (let r = 0; r < ringSize; r += 1) {
-      tipFade[s * ringSize + r] = fades[r] ?? 1;
-    }
-  }
-  geometry.setAttribute('aTipFade', new BufferAttribute(tipFade, 1));
-  return geometry;
-};
-
-/** Slightly generous invisible hit proxy wrapping the carved cup + mouth opening. */
-const buildCupHitGeometry = (): LatheGeometry => {
-  const points: Vector2[] = [
-    new Vector2(0.01, RIM_Y - 3.62),
-    new Vector2(1.12, RIM_Y - 3.62),
-    new Vector2(1.12, RIM_Y - 3.28),
-    new Vector2(0.58, RIM_Y - 2.65),
-    new Vector2(0.58, RIM_Y - 2.02),
-    new Vector2(1.06, RIM_Y - 1.25),
-    new Vector2(1.16, RIM_Y - 0.15),
-    new Vector2(1.16, RIM_Y + 0.35),
-    new Vector2(0.01, RIM_Y + 0.35),
-  ];
-  return new LatheGeometry(points, 28);
-};
-
-const buildRuneBand = (): LatheGeometry => {
-  const points: Vector2[] = [];
-  for (let depth = RUNE_BAND[1]; depth >= RUNE_BAND[0]; depth -= 2) {
-    points.push(new Vector2(radiusAt(depth) * UNIT * 1.008, RIM_Y - depth * UNIT));
-  }
-  return new LatheGeometry(points, CUP_SEGMENTS);
-};
-
-const buildFlutedDrum = (radius: number, height: number, flutes: number): CylinderGeometry => {
-  const geometry = new CylinderGeometry(radius, radius, height, flutes * 8, 1, false);
-  const position = geometry.getAttribute('position');
-  for (let i = 0; i < position.count; i += 1) {
-    const x = position.getX(i);
-    const z = position.getZ(i);
-    const r = Math.hypot(x, z);
-    if (r < radius * 0.5) {
-      continue;
-    }
-    const theta = Math.atan2(z, x);
-    const groove = Math.max(0, Math.cos(theta * flutes));
-    const k = 1 - 0.07 * groove ** 2;
-    position.setXYZ(i, x * k, position.getY(i), z * k);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
-};
-
-/** One extruded pointed Gothic arch wall panel shared across all 12 chamber bays. */
-const buildGothicBayWall = (bayWidth: number, wallHeight: number): ExtrudeGeometry => {
-  const halfW = bayWidth * 0.5 + 0.14;
-  const shape = new Shape();
-  shape.moveTo(-halfW, 0);
-  shape.lineTo(halfW, 0);
-  shape.lineTo(halfW, wallHeight);
-  shape.lineTo(-halfW, wallHeight);
-  shape.closePath();
-
-  // Tall pointed Gothic lancet opening with genuine 3D stone reveals.
-  const winHalf = bayWidth * 0.275;
-  const sillY = 3.2;
-  const springY = 12.8;
-  const apexY = 18.6;
-  const hole = new Path();
-  hole.moveTo(-winHalf, sillY);
-  hole.lineTo(-winHalf, springY);
-  hole.quadraticCurveTo(-winHalf * 0.92, springY + (apexY - springY) * 0.62, 0, apexY);
-  hole.quadraticCurveTo(winHalf * 0.92, springY + (apexY - springY) * 0.62, winHalf, springY);
-  hole.lineTo(winHalf, sillY);
-  hole.closePath();
-  shape.holes.push(hole);
-
-  return new ExtrudeGeometry(shape, {
-    depth: 1.15,
-    bevelEnabled: true,
-    bevelThickness: 0.12,
-    bevelSize: 0.1,
-    bevelSegments: 2,
-    curveSegments: 16,
-  });
-};
-
-type Disposable = { dispose: () => void };
-
-/** Builds a dim PMREM environment; the caller owns (and must dispose) the render target. */
-const createEnvironment = (renderer: WebGLRenderer): WebGLRenderTarget => {
-  const scene = new Scene();
-  const dome = new Mesh(
-    new SphereGeometry(10, 32, 16),
-    new ShaderMaterial({
-      side: BackSide,
-      vertexShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        varying vec3 vDir;
-        void main() {
-          float up = vDir.y * 0.5 + 0.5;
-          vec3 colour = mix(vec3(0.02, 0.024, 0.04), vec3(0.08, 0.12, 0.26), smoothstep(0.35, 1.0, up));
-          gl_FragColor = vec4(colour, 1.0);
-        }
-      `,
-    }),
-  );
-  const glow = new Mesh(
-    new SphereGeometry(1.6, 16, 8),
-    new MeshBasicMaterial({ color: new Color(0.35, 0.62, 2.4) }),
-  );
-  glow.position.set(0, 4.5, 1.5);
-  const warm = new Mesh(
-    new SphereGeometry(1.2, 16, 8),
-    new MeshBasicMaterial({ color: new Color(0.9, 0.7, 0.45) }),
-  );
-  warm.position.set(-6, 1, 5);
-  const rim = new Mesh(
-    new SphereGeometry(1.2, 16, 8),
-    new MeshBasicMaterial({ color: new Color(0.75, 0.6, 0.42) }),
-  );
-  rim.position.set(6, 2, -6);
-  scene.add(dome, glow, warm, rim);
-  const generator = new PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.04);
-  generator.dispose();
-  for (const mesh of [dome, glow, warm, rim]) {
-    mesh.geometry.dispose();
-    (mesh.material as Material).dispose();
-  }
-  return target;
 };
 
 const FLAKE_LEVEL: Readonly<Record<EngineMode, number>> = {
@@ -448,28 +89,16 @@ const FLAKE_LEVEL: Readonly<Record<EngineMode, number>> = {
   receipt: 0.3,
 };
 
-type Flake = {
-  seed: number;
-  spin: Vector3;
-  drift: number;
-  life: number;
-  offset: number;
-};
-
-type ActiveFlight = {
-  readonly trajectory: ThrowTrajectory3D;
-  readonly startedAt: number;
-  readonly onHitRim: (() => void) | undefined;
-  readonly onComplete: () => void;
-  hitRimFired: boolean;
-};
-
 export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   let renderer: WebGLRenderer;
   try {
+    // The hall renders into its own multisampled HDR buffer (see `postfx.ts`); the canvas only
+    // receives the finished frame, so it needs neither edge samples nor a depth buffer of its own.
     renderer = new WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
       alpha: false,
       powerPreference: 'high-performance',
       failIfMajorPerformanceCaveat: true,
@@ -477,10 +106,11 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   } catch {
     return undefined;
   }
-  renderer.outputColorSpace = SRGBColorSpace;
-  renderer.setClearColor(HALL_BG, 1);
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, options.width < 900 ? 1.75 : 2);
-  renderer.setPixelRatio(pixelRatio);
+  // The hall's light is authored in linear HDR. A GPU that cannot render it keeps the poster.
+  if (!supportsHdrTargets(renderer)) {
+    renderer.dispose();
+    return undefined;
+  }
 
   const disposables: Disposable[] = [];
   const track = <T extends Disposable>(item: T): T => {
@@ -488,699 +118,52 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     return item;
   };
 
+  const compact = options.width < 900;
+  const pointScale = { value: 1 };
+  const context: BuildContext = {
+    track,
+    compact,
+    pointScale,
+    noise: { value: createNoiseTexture(renderer, track) },
+    textures: createHallTextures(
+      track,
+      Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+      paperUrl,
+    ),
+  };
+
   const scene = new Scene();
-  scene.background = new Color(HALL_BG);
-  scene.fog = new FogExp2(HALL_BG, 0.0155);
+  // One colour for both: the haze the far walls sink into is also what lies beyond them.
+  const fog = new FogExp2(HAZE_REST, FOG_DENSITY);
+  scene.fog = fog;
+  scene.background = fog.color;
   // Disposing the PMREM render target frees its texture, framebuffer, and renderbuffer.
-  const environment = track(createEnvironment(renderer));
-  scene.environment = environment.texture;
+  // Every lit material reflects this at full strength: three ignores a material's own
+  // `envMapIntensity` when the environment comes from the scene (`scene.environmentIntensity`
+  // is the one dial), so dim a reflection through the material's roughness or colour instead.
+  scene.environment = track(createEnvironment(renderer)).texture;
 
-  const camera = new PerspectiveCamera(BASE_FOV, options.width / options.height, 0.1, 140);
+  const camera = new PerspectiveCamera(BASE_FOV, options.width / options.height, 0.5, 140);
+  const postfx = createPostFx(renderer, track);
 
-  // --- Lights ---------------------------------------------------------------------------------
-  const hemi = new HemisphereLight(0x2d3c5e, 0x07090d, 0.54);
-  const ambient = new AmbientLight(0x141822, 0.52);
-  const fill = new DirectionalLight(0x90a8ea, 0.24);
-  fill.position.set(-5, 8, 9);
-  // Warm key from the front right so the carved wood reads clearly as hand-hewn timber.
-  const key = new DirectionalLight(0xffd6a8, 0.92);
-  key.position.set(5, 6.5, 8);
-  key.target.position.set(0, 4.4, 0);
-  // Opposite dim warm fill so orbiting 180° behind the Goblet still reveals carved grain & runes.
-  const backKey = new DirectionalLight(0xe0bc92, 0.44);
-  backKey.position.set(-6, 5.5, -8);
-  backKey.target.position.set(0, 4.4, 0);
-  scene.add(key.target, backKey.target);
-
-  const flameLight = new PointLight(0x4a8dff, 26, 15, 1.65);
-  flameLight.position.set(0, RIM_Y + 0.78, 0.08);
-  const innerLight = new PointLight(0x7fb8ff, 6.5, 3.2, 2);
-  innerLight.position.set(0, RIM_Y - 0.15, 0);
-  const floorLight = new PointLight(0x3a6bd8, 16, 22, 1.55);
-  floorLight.position.set(0, 3.3, 0);
-  const hallLight = new PointLight(0x3e72de, 310, 64, 1.38);
-  hallLight.position.set(0, RIM_Y + 2.8, 0);
-  scene.add(hemi, ambient, fill, key, backKey, flameLight, innerLight, floorLight, hallLight);
-
-  // --- Materials ------------------------------------------------------------------------------
-  const wood = createWoodTextures();
-  const runes = createRuneTexture();
-  const stoneMap = createStoneTexture();
-  const flagstones = createFlagstoneTextures();
-  const ashlar = createAshlarTextures();
-  const paperTex = createFoldedPaperTexture(paperUrl);
-  for (const texture of [
-    wood?.map,
-    wood?.bump,
-    runes,
-    stoneMap,
-    flagstones?.map,
-    flagstones?.bump,
-    ashlar?.map,
-    ashlar?.bump,
-    paperTex,
-  ]) {
-    if (texture !== undefined) {
-      texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      track(texture);
-    }
-  }
-  const goldTexture = track(new TextureLoader().load(goldUrl));
-  goldTexture.colorSpace = SRGBColorSpace;
-
-  const woodMaterial = track(
-    new MeshStandardMaterial({
-      color: 0xf0c8a0,
-      map: wood?.map ?? null,
-      bumpMap: wood?.bump ?? null,
-      bumpScale: 2.6,
-      roughness: 0.72,
-      metalness: 0.02,
-      envMapIntensity: 0.35,
-    }),
+  const lights = createLights();
+  const hall = createHall(context);
+  const candles = createCandles(context);
+  const moonlight = createMoonlight(context);
+  const goblet = createGoblet(context);
+  const flame = createFlame(context);
+  const ageLine = createAgeLine(context);
+  const paper = createPaper(context);
+  scene.add(
+    lights.group,
+    hall.group,
+    moonlight.group,
+    candles.group,
+    goblet.group,
+    ageLine.group,
+    flame.group,
+    paper.group,
   );
-  const runeMaterial = track(
-    new MeshStandardMaterial({
-      map: runes ?? null,
-      emissiveMap: runes ?? null,
-      emissive: new Color(0x8a6a2a),
-      emissiveIntensity: 0.35,
-      roughness: 0.42,
-      metalness: 0.55,
-      envMapIntensity: 1,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    }),
-  );
-  const goldMaterial = track(
-    new MeshStandardMaterial({
-      color: 0xc8a55a,
-      map: goldTexture,
-      metalness: 0.88,
-      roughness: 0.36,
-      envMapIntensity: 1.25,
-    }),
-  );
-  const stoneMaterial = track(
-    new MeshStandardMaterial({
-      color: 0x292d38,
-      map: stoneMap ?? null,
-      roughness: 0.93,
-      metalness: 0.03,
-      envMapIntensity: 0.34,
-    }),
-  );
-  const floorStoneMaterial = track(
-    new MeshStandardMaterial({
-      color: 0x424a5e,
-      map: flagstones?.map ?? null,
-      bumpMap: flagstones?.bump ?? null,
-      bumpScale: 0.16,
-      roughness: 0.84,
-      metalness: 0.06,
-      envMapIntensity: 0.28,
-    }),
-  );
-  const hallWallMaterial = track(
-    new MeshStandardMaterial({
-      color: 0x454e64,
-      map: ashlar?.map ?? null,
-      bumpMap: ashlar?.bump ?? null,
-      bumpScale: 0.18,
-      roughness: 0.91,
-      metalness: 0.04,
-      envMapIntensity: 0.24,
-    }),
-  );
-  const pierMaterial = track(
-    new MeshStandardMaterial({
-      color: 0x363d4f,
-      map: stoneMap ?? null,
-      roughness: 0.88,
-      metalness: 0.05,
-      envMapIntensity: 0.3,
-    }),
-  );
-  const dimGiltMaterial = track(
-    new MeshStandardMaterial({
-      color: 0x8f7542,
-      metalness: 0.78,
-      roughness: 0.48,
-      envMapIntensity: 0.8,
-    }),
-  );
-
-  // --- Real 3D Great Hall Chamber -------------------------------------------------------------
-  const chamber = new Group();
-  const hallFloor = new Mesh(track(new CircleGeometry(68, 72)), floorStoneMaterial);
-  hallFloor.rotation.x = -Math.PI / 2;
-  hallFloor.position.y = 0;
-  chamber.add(hallFloor);
-
-  // Outer carved stone ring edging the Age Line dais subtly on the floor.
-  const floorRing = new Mesh(
-    track(new TorusGeometry(AGE_LINE_RADIUS + 0.45, 0.035, 6, 96)),
-    pierMaterial,
-  );
-  floorRing.rotation.x = Math.PI / 2;
-  floorRing.position.y = 0.01;
-  chamber.add(floorRing);
-
-  const bayAngle = (Math.PI * 2) / CHAMBER_BAYS;
-  const bayWidth = 2 * CHAMBER_RADIUS * Math.tan(bayAngle / 2);
-  const wallHeight = 25.5;
-  const bayWallGeo = track(buildGothicBayWall(bayWidth, wallHeight));
-  const windowUniforms = { uBurn: { value: 0 } };
-  const windowMat = track(
-    new ShaderMaterial({
-      vertexShader: FLAME_VERTEX,
-      fragmentShader: WINDOW_FRAGMENT,
-      uniforms: windowUniforms,
-    }),
-  );
-  const windowPaneGeo = track(new PlaneGeometry(bayWidth * 0.58, 16.0));
-  const mullionGeo = track(new BoxGeometry(0.18, 15.6, 0.28));
-  const transomGeo = track(new BoxGeometry(bayWidth * 0.56, 0.2, 0.28));
-  const sillGeo = track(new BoxGeometry(bayWidth * 0.64, 0.42, 1.65));
-  const dadoGeo = track(new BoxGeometry(bayWidth + 0.24, 0.28, 1.45));
-  const plinthGeo = track(new CylinderGeometry(1.18, 1.36, 1.35, 8));
-  const shaftGeo = track(new CylinderGeometry(0.8, 0.86, 16.6, 12));
-  const colonnetteGeo = track(new CylinderGeometry(0.21, 0.22, 16.6, 8));
-  const capitalGeo = track(new CylinderGeometry(1.24, 0.84, 1.0, 8));
-  const collarGeo = track(new TorusGeometry(0.86, 0.05, 6, 20));
-  const ribCurve = new QuadraticBezierCurve3(
-    new Vector3(0, 18.2, -CHAMBER_RADIUS + 0.8),
-    new Vector3(0, 26.0, -CHAMBER_RADIUS * 0.56),
-    new Vector3(0, 30.0, -5.2),
-  );
-  const ribGeo = track(new TubeGeometry(ribCurve, 18, 0.3, 6, false));
-
-  // Track outward unit vector per ring section so zoomed-out / tall mobile cameras never clip a near wall.
-  const ringSections: { readonly group: Group; readonly dx: number; readonly dz: number }[] = [];
-
-  for (let i = 0; i < CHAMBER_BAYS; i += 1) {
-    const theta = i * bayAngle;
-    const bay = new Group();
-    bay.rotation.y = theta;
-
-    const wall = new Mesh(bayWallGeo, hallWallMaterial);
-    wall.position.set(0, 0, -CHAMBER_RADIUS - 1.1);
-    bay.add(wall);
-
-    const sill = new Mesh(sillGeo, pierMaterial);
-    sill.position.set(0, 3.15, -CHAMBER_RADIUS - 0.38);
-    bay.add(sill);
-
-    const dado = new Mesh(dadoGeo, pierMaterial);
-    dado.position.set(0, 1.18, -CHAMBER_RADIUS - 0.36);
-    bay.add(dado);
-
-    const pane = new Mesh(windowPaneGeo, windowMat);
-    pane.position.set(0, 11.1, -CHAMBER_RADIUS - 1.24);
-    bay.add(pane);
-
-    // Subtle Gothic window mullions & transoms creating crisp depth parallax inside every arch.
-    for (const mx of [-bayWidth * 0.095, 0, bayWidth * 0.095]) {
-      const mullion = new Mesh(mullionGeo, pierMaterial);
-      mullion.position.set(mx, 10.9, -CHAMBER_RADIUS - 0.92);
-      bay.add(mullion);
-    }
-    for (const ty of [7.8, 12.6]) {
-      const transom = new Mesh(transomGeo, pierMaterial);
-      transom.position.set(0, ty, -CHAMBER_RADIUS - 0.92);
-      bay.add(transom);
-    }
-    chamber.add(bay);
-    ringSections.push({ group: bay, dx: -Math.sin(theta), dz: -Math.cos(theta) });
-
-    // Clustered stone pier + vault rib positioned on the corner between adjacent bays.
-    const pierAngle = theta + bayAngle * 0.5;
-    const pierGroup = new Group();
-    pierGroup.rotation.y = pierAngle;
-    const pierZ = -CHAMBER_RADIUS + 0.55;
-
-    const plinth = new Mesh(plinthGeo, pierMaterial);
-    plinth.position.set(0, 0.675, pierZ);
-    const shaft = new Mesh(shaftGeo, pierMaterial);
-    shaft.position.set(0, 9.6, pierZ);
-    const cap = new Mesh(capitalGeo, pierMaterial);
-    cap.position.set(0, 18.1, pierZ);
-    const collar = new Mesh(collarGeo, dimGiltMaterial);
-    collar.rotation.x = Math.PI / 2;
-    collar.position.set(0, 17.5, pierZ);
-    pierGroup.add(plinth, shaft, cap, collar);
-
-    for (const [cx, cz] of [
-      [0, 0.8],
-      [-0.7, 0.44],
-      [0.7, 0.44],
-    ] as const) {
-      const col = new Mesh(colonnetteGeo, pierMaterial);
-      col.position.set(cx, 9.6, pierZ + cz);
-      pierGroup.add(col);
-    }
-
-    const rib = new Mesh(ribGeo, pierMaterial);
-    pierGroup.add(rib);
-    chamber.add(pierGroup);
-    ringSections.push({ group: pierGroup, dx: -Math.sin(pierAngle), dz: -Math.cos(pierAngle) });
-  }
-
-  // High vaulted ceiling boss ring overhead.
-  const bossRing = new Mesh(track(new TorusGeometry(5.2, 0.42, 8, 36)), pierMaterial);
-  bossRing.rotation.x = Math.PI / 2;
-  bossRing.position.y = 30.0;
-  chamber.add(bossRing);
-  scene.add(chamber);
-
-  // Subtle floating dust motes across the stone chamber for instant 3D parallax while orbiting.
-  const dustCount = options.width < 900 ? 48 : 84;
-  const dustGeo = track(new BufferGeometry());
-  const dustSeeds = new Float32Array(dustCount * 4);
-  const dustRng = seeded(701);
-  for (let i = 0; i < dustSeeds.length; i += 1) {
-    dustSeeds[i] = dustRng();
-  }
-  dustGeo.setAttribute('aSeed', new BufferAttribute(dustSeeds, 4));
-  dustGeo.setAttribute('position', new BufferAttribute(new Float32Array(dustCount * 3), 3));
-  const dustUniforms = {
-    uTime: { value: 0 },
-    uBurn: { value: 0 },
-    uPixelRatio: { value: pixelRatio },
-  };
-  const dust = new Points(
-    dustGeo,
-    track(
-      new ShaderMaterial({
-        vertexShader: DUST_VERTEX,
-        fragmentShader: DUST_FRAGMENT,
-        uniforms: dustUniforms,
-        transparent: true,
-        depthWrite: false,
-        blending: AdditiveBlending,
-      }),
-    ),
-  );
-  dust.frustumCulled = false;
-  dust.renderOrder = 2;
-  scene.add(dust);
-
-  // --- Goblet ---------------------------------------------------------------------------------
-  const goblet = new Group();
-  const cupGeometry = track(buildCup());
-  const cup = new Mesh(cupGeometry, woodMaterial);
-  const band = new Mesh(track(buildRuneBand()), runeMaterial);
-  goblet.add(cup, band);
-
-  // Game-style cup-only silhouette outline glow (crisp inner hull + soft halo + subtle Fresnel rim).
-  const outlineUniform = { value: 0 };
-  const outlineGeo = track(buildCupOutlineGeometry());
-  const outlineInnerMat = track(
-    new ShaderMaterial({
-      vertexShader: CUP_OUTLINE_VERTEX,
-      fragmentShader: CUP_OUTLINE_FRAGMENT,
-      uniforms: {
-        uOutline: outlineUniform,
-        uThickness: { value: 0.036 },
-        uOpacity: { value: 0.94 },
-      },
-      side: BackSide,
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-  const outlineHaloMat = track(
-    new ShaderMaterial({
-      vertexShader: CUP_OUTLINE_VERTEX,
-      fragmentShader: CUP_OUTLINE_FRAGMENT,
-      uniforms: {
-        uOutline: outlineUniform,
-        uThickness: { value: 0.094 },
-        uOpacity: { value: 0.36 },
-      },
-      side: BackSide,
-      transparent: true,
-      depthWrite: false,
-      blending: AdditiveBlending,
-    }),
-  );
-  const fresnelMat = track(
-    new ShaderMaterial({
-      vertexShader: CUP_FRESNEL_VERTEX,
-      fragmentShader: CUP_FRESNEL_FRAGMENT,
-      uniforms: { uOutline: outlineUniform },
-      side: FrontSide,
-      transparent: true,
-      depthWrite: false,
-      blending: AdditiveBlending,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    }),
-  );
-  const outlineInner = new Mesh(outlineGeo, outlineInnerMat);
-  outlineInner.renderOrder = 2;
-  const outlineHalo = new Mesh(outlineGeo, outlineHaloMat);
-  outlineHalo.renderOrder = 2;
-  const outlineFresnel = new Mesh(outlineGeo, fresnelMat);
-  outlineFresnel.renderOrder = 3;
-  outlineInner.visible = false;
-  outlineHalo.visible = false;
-  outlineFresnel.visible = false;
-  goblet.add(outlineInner, outlineHalo, outlineFresnel);
-
-  // Invisible generous raycast target wrapping the cup and mouth.
-  const cupHitProxy = new Mesh(
-    track(buildCupHitGeometry()),
-    track(new MeshBasicMaterial({ visible: false })),
-  );
-  goblet.add(cupHitProxy);
-
-  const lipRing = new Mesh(track(new TorusGeometry(0.985, 0.016, 8, CUP_SEGMENTS)), goldMaterial);
-  lipRing.rotation.x = Math.PI / 2;
-  lipRing.position.y = RIM_Y + 0.012;
-  goblet.add(lipRing);
-
-  const beadGeometry = track(new SphereGeometry(0.024, 10, 8));
-  for (const depth of [210, 270]) {
-    const radius = radiusAt(depth) * UNIT;
-    const ring = new Mesh(track(new TorusGeometry(radius + 0.035, 0.022, 10, 64)), goldMaterial);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = RIM_Y - depth * UNIT;
-    goblet.add(ring);
-    const beads = 16;
-    for (let i = 0; i < beads; i += 1) {
-      const angle = (i / beads) * Math.PI * 2;
-      for (const offset of [-0.05, 0.05]) {
-        const bead = new Mesh(beadGeometry, goldMaterial);
-        bead.position.set(
-          Math.cos(angle) * (radius + 0.03),
-          RIM_Y - depth * UNIT + offset,
-          Math.sin(angle) * (radius + 0.03),
-        );
-        goblet.add(bead);
-      }
-    }
-  }
-  const footRing = new Mesh(track(new TorusGeometry(0.93, 0.012, 8, 128)), goldMaterial);
-  footRing.rotation.x = Math.PI / 2;
-  footRing.position.y = RIM_Y - 346 * UNIT;
-  goblet.add(footRing);
-  scene.add(goblet);
-
-  // --- Pedestal -------------------------------------------------------------------------------
-  const pedestal = new Group();
-  const base = new Mesh(track(new CylinderGeometry(1.96, 1.98, 0.34, 128)), stoneMaterial);
-  base.position.y = 0.17;
-  const step = new Mesh(track(new CylinderGeometry(1.6, 1.62, 0.28, 128)), stoneMaterial);
-  step.position.y = 0.48;
-  const drum = new Mesh(track(buildFlutedDrum(1.14, 1.34, 16)), stoneMaterial);
-  drum.position.y = 0.62 + 0.67;
-  const capital = new Mesh(track(new CylinderGeometry(1.5, 1.46, 0.24, 128)), stoneMaterial);
-  capital.position.y = 2.08;
-  pedestal.add(base, step, drum, capital);
-  for (const [radius, y, tube] of [
-    [1.97, 0.34, 0.012],
-    [1.61, 0.61, 0.014],
-    [1.16, 0.78, 0.016],
-    [1.16, 1.84, 0.018],
-    [1.5, 2.2, 0.016],
-  ] as const) {
-    const moulding = new Mesh(track(new TorusGeometry(radius, tube, 8, 160)), goldMaterial);
-    moulding.rotation.x = Math.PI / 2;
-    moulding.position.y = y;
-    pedestal.add(moulding);
-  }
-  scene.add(pedestal);
-
-  // --- Floor: contact shadow and the Age Line ---------------------------------------------------
-  const floorOverlayGeo = track(new PlaneGeometry(14, 14));
-  const shadowMaterial = track(
-    new ShaderMaterial({
-      vertexShader: FLOOR_VERTEX,
-      fragmentShader: SHADOW_FRAGMENT,
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-  const shadow = new Mesh(floorOverlayGeo, shadowMaterial);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.008;
-  shadow.renderOrder = 1;
-  const floorUniforms = {
-    uTime: { value: 0 },
-    uBurn: { value: 0 },
-    uRadius: { value: AGE_LINE_RADIUS },
-  };
-  const ageLineMaterial = track(
-    new ShaderMaterial({
-      vertexShader: FLOOR_VERTEX,
-      fragmentShader: FLOOR_FRAGMENT,
-      uniforms: floorUniforms,
-      transparent: true,
-      depthWrite: false,
-      blending: AdditiveBlending,
-    }),
-  );
-  const ageLine = new Mesh(floorOverlayGeo, ageLineMaterial);
-  ageLine.rotation.x = -Math.PI / 2;
-  ageLine.position.y = 0.014;
-  ageLine.renderOrder = 2;
-  scene.add(shadow, ageLine);
-
-  // Recessed dark bowl floor inside the cup so landed paper visibly plunges behind the front rim.
-  const mouth = new Mesh(
-    track(new CircleGeometry(0.89, 64)),
-    track(new MeshBasicMaterial({ color: 0x04060b, blending: NoBlending })),
-  );
-  mouth.rotation.x = -Math.PI / 2;
-  mouth.position.y = RIM_Y - 0.52;
-  scene.add(mouth);
-
-  // --- Flame (multi-angle crossed planes + swirling radial crucible discs for top-down depth) ---
-  const flame = new Group();
-  flame.position.set(0, RIM_Y - 0.18, 0);
-  const flameUniforms = { uTime: { value: 0 }, uBurn: { value: 0 }, uIgnite: { value: 0 } };
-  const flameLayers: { mesh: Mesh; baseHeight: number }[] = [];
-  const layerSpecs = [
-    { width: 3.1, height: 3.8, seed: 1.3, core: 0, alpha: 0.85, yaw: 0, z: -0.04 },
-    { width: 2.75, height: 3.3, seed: 7.1, core: 0, alpha: 0.48, yaw: 0.62, z: 0 },
-    { width: 2.75, height: 3.3, seed: 3.7, core: 0, alpha: 0.48, yaw: -0.62, z: 0 },
-    { width: 2.45, height: 2.8, seed: 5.9, core: 0.08, alpha: 0.38, yaw: 1.24, z: 0 },
-    { width: 2.45, height: 2.8, seed: 8.4, core: 0.08, alpha: 0.38, yaw: -1.24, z: 0 },
-    { width: 2.3, height: 2.6, seed: 4.2, core: 0.16, alpha: 0.72, yaw: 0, z: 0.05 },
-    { width: 1.8, height: 1.35, seed: 9.9, core: 0.7, alpha: 0.92, yaw: 0, z: 0.1 },
-  ];
-  const planeGeometry = track(new PlaneGeometry(1, 1));
-  planeGeometry.translate(0, 0.5, 0);
-  for (const spec of layerSpecs) {
-    const material = track(
-      new ShaderMaterial({
-        vertexShader: FLAME_VERTEX,
-        fragmentShader: FLAME_FRAGMENT,
-        uniforms: {
-          uTime: flameUniforms.uTime,
-          uBurn: flameUniforms.uBurn,
-          uIgnite: flameUniforms.uIgnite,
-          uSeed: { value: spec.seed },
-          uCore: { value: spec.core },
-          uAlpha: { value: spec.alpha },
-        },
-        transparent: true,
-        depthWrite: false,
-        blending: AdditiveBlending,
-        side: DoubleSide,
-      }),
-    );
-    const mesh = new Mesh(planeGeometry, material);
-    mesh.scale.set(spec.width, spec.height, 1);
-    mesh.rotation.y = spec.yaw;
-    mesh.position.z = spec.z;
-    mesh.renderOrder = 5;
-    flame.add(mesh);
-    flameLayers.push({ mesh, baseHeight: spec.height });
-  }
-  const glowUniforms = {
-    uBurn: flameUniforms.uBurn,
-    uIntensity: { value: 0.52 },
-    uFlicker: { value: 1 },
-  };
-  const glow = new Mesh(
-    track(new PlaneGeometry(6.4, 7.2)),
-    track(
-      new ShaderMaterial({
-        vertexShader: FLAME_VERTEX,
-        fragmentShader: GLOW_FRAGMENT,
-        uniforms: glowUniforms,
-        transparent: true,
-        depthWrite: false,
-        blending: AdditiveBlending,
-      }),
-    ),
-  );
-  glow.position.set(0, 1.6, -0.45);
-  glow.renderOrder = 4;
-  flame.add(glow);
-  scene.add(flame);
-
-  const mouthGlow = new Mesh(
-    track(new CircleGeometry(0.92, 64)),
-    track(
-      new ShaderMaterial({
-        vertexShader: FLOOR_VERTEX,
-        fragmentShader: MOUTH_FRAGMENT,
-        uniforms: { uBurn: flameUniforms.uBurn, uFlicker: glowUniforms.uFlicker },
-        transparent: true,
-        depthWrite: false,
-        blending: AdditiveBlending,
-      }),
-    ),
-  );
-  mouthGlow.rotation.x = -Math.PI / 2;
-  mouthGlow.position.y = RIM_Y - 0.14;
-  mouthGlow.renderOrder = 3;
-  scene.add(mouthGlow);
-
-  // Stacked swirling vortex discs inside & just above the mouth for rich high-elevation viewing.
-  for (const spec of [
-    { r: 0.9, y: RIM_Y - 0.04, alpha: 0.65, seed: 2.1, tiltX: 0.05, tiltZ: -0.04 },
-    { r: 0.78, y: RIM_Y + 0.18, alpha: 0.44, seed: 6.3, tiltX: -0.08, tiltZ: 0.06 },
-    { r: 0.58, y: RIM_Y + 0.44, alpha: 0.28, seed: 11.7, tiltX: 0.07, tiltZ: 0.09 },
-  ] as const) {
-    const vortex = new Mesh(
-      track(new CircleGeometry(spec.r, 40)),
-      track(
-        new ShaderMaterial({
-          vertexShader: FLOOR_VERTEX,
-          fragmentShader: MOUTH_VORTEX_FRAGMENT,
-          uniforms: {
-            uTime: flameUniforms.uTime,
-            uBurn: flameUniforms.uBurn,
-            uIgnite: flameUniforms.uIgnite,
-            uRadius: { value: spec.r },
-            uAlpha: { value: spec.alpha },
-            uSeed: { value: spec.seed },
-          },
-          transparent: true,
-          depthWrite: false,
-          blending: AdditiveBlending,
-          side: DoubleSide,
-        }),
-      ),
-    );
-    vortex.rotation.set(-Math.PI / 2 + spec.tiltX, 0, spec.tiltZ);
-    vortex.position.y = spec.y;
-    vortex.renderOrder = 4;
-    scene.add(vortex);
-  }
-
-  // --- Depth-occluded 3D Quarter-Folded Paper Projectile --------------------------------------
-  const paperGroup = new Group();
-  paperGroup.visible = false;
-  const paperFrontMat = track(
-    new MeshStandardMaterial({
-      color: 0xf4ece0,
-      map: paperTex ?? null,
-      roughness: 0.94,
-      metalness: 0.0,
-      emissive: new Color(0x8e806a),
-      emissiveIntensity: 0.36,
-      transparent: true,
-      opacity: 1,
-    }),
-  );
-  const paperEdgeMat = track(
-    new MeshStandardMaterial({
-      color: 0xd0c3a8,
-      roughness: 0.96,
-      metalness: 0.0,
-      emissive: new Color(0x635746),
-      emissiveIntensity: 0.28,
-      transparent: true,
-      opacity: 1,
-    }),
-  );
-  // Subtle multi-ply quarter-folded slab: 2 slightly staggered thick cotton-rag layers.
-  const plyMain = new Mesh(track(new BoxGeometry(PAPER_WORLD_WIDTH, PAPER_WORLD_HEIGHT, 0.022)), [
-    paperEdgeMat,
-    paperEdgeMat,
-    paperEdgeMat,
-    paperEdgeMat,
-    paperFrontMat,
-    paperFrontMat,
-  ]);
-  const plyUnder = new Mesh(
-    track(new BoxGeometry(PAPER_WORLD_WIDTH * 0.99, PAPER_WORLD_HEIGHT * 0.99, 0.018)),
-    [paperEdgeMat, paperEdgeMat, paperEdgeMat, paperEdgeMat, paperFrontMat, paperFrontMat],
-  );
-  plyUnder.position.set(0.018, -0.016, -0.02);
-  plyUnder.rotation.z = -0.014;
-  paperGroup.add(plyMain, plyUnder);
-  scene.add(paperGroup);
-
-  // --- Sparks ---------------------------------------------------------------------------------
-  const sparkCount = options.width < 900 ? 110 : 180;
-  const sparkGeometry = track(new BufferGeometry());
-  const sparkSeeds = new Float32Array(sparkCount * 4);
-  const random = seeded(5);
-  for (let i = 0; i < sparkSeeds.length; i += 1) {
-    sparkSeeds[i] = random();
-  }
-  sparkGeometry.setAttribute('aSeed', new BufferAttribute(sparkSeeds, 4));
-  sparkGeometry.setAttribute('position', new BufferAttribute(new Float32Array(sparkCount * 3), 3));
-  const sparkUniforms = {
-    uTime: { value: 0 },
-    uBurn: { value: 0 },
-    uIgnite: { value: 0 },
-    uPixelRatio: { value: pixelRatio },
-    uRimY: { value: RIM_Y },
-    uSize: { value: 60 },
-    uWarmEmbers: { value: 0 },
-  };
-  const sparks = new Points(
-    sparkGeometry,
-    track(
-      new ShaderMaterial({
-        vertexShader: SPARK_VERTEX,
-        fragmentShader: SPARK_FRAGMENT,
-        uniforms: sparkUniforms,
-        transparent: true,
-        depthWrite: false,
-        blending: AdditiveBlending,
-      }),
-    ),
-  );
-  sparks.frustumCulled = false;
-  sparks.renderOrder = 6;
-  scene.add(sparks);
-
-  // --- Burning paper flakes -------------------------------------------------------------------
-  const flakeCount = 28;
-  const flakeMaterial = track(
-    new MeshBasicMaterial({
-      color: 0xffffff,
-      side: DoubleSide,
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-  const flakes = new InstancedMesh(track(new PlaneGeometry(0.11, 0.08)), flakeMaterial, flakeCount);
-  flakes.instanceMatrix.setUsage(DynamicDrawUsage);
-  flakes.frustumCulled = false;
-  flakes.renderOrder = 7;
-  const flakeData: Flake[] = Array.from({ length: flakeCount }, () => ({
-    seed: random(),
-    spin: new Vector3(random() * 4 - 2, random() * 4 - 2, random() * 4 - 2),
-    drift: random() * Math.PI * 2,
-    life: 2.2 + random() * 1.6,
-    offset: random() * 4,
-  }));
-  const charred = new Color(0x2a180c);
-  const glowing = new Color(0xffb347);
-  const flakeColour = new Color();
-  for (let i = 0; i < flakeCount; i += 1) {
-    flakes.setColorAt(i, charred);
-  }
-  scene.add(flakes);
 
   // --- State ----------------------------------------------------------------------------------
   let width = options.width;
@@ -1198,6 +181,7 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   let orbitElevationGoal = BASE_ELEVATION;
   let orbitDistScale = 1;
   let orbitDistScaleGoal = 1;
+  let arrivalSway = 1;
   let currentFov = mode === 'aiming' ? AIMING_FOV : BASE_FOV;
   let idleOutline = false;
   let hovered = false;
@@ -1222,40 +206,43 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   let flakeLevel = 0;
   let embers = mode === 'receipt' ? 1 : 0;
   let ignite = 0;
-  let activeFlight: ActiveFlight | undefined;
+  // Only a visitor arriving sees the hall wake; any later engine starts already awake. A dormant
+  // hall waits for `wake()` (`wokenAt` is in seconds on the engine's clock).
+  let awake = mode === 'arrival' ? 0 : 1;
+  let wokenAt = options.dormant ? undefined : 0;
+  let nextIdleFlare = awake >= 1 ? IDLE_FLARE_MIN_GAP_S : Number.POSITIVE_INFINITY;
+  let nextBurningPulse = 0;
   let frame = 0;
-  let running = true;
+  // Nothing renders until the shaders have compiled (`compiled`); the loop then runs while the tab
+  // is visible (`running`). `lost` and `disposed` are final.
+  let running = false;
+  let compiled = false;
+  let firstFrameShown = false;
   let lost = false;
+  let disposed = false;
   const start = performance.now();
   let last = start;
 
+  const tiers = qualityTiers(compact);
+  const governor = createQualityGovernor({ tierCount: tiers.length });
+  let tierIndex = 0;
+  let pixelRatio = 1;
+  let edgeSamples = 2;
+
   const cameraTarget = new Vector3(0, RIM_Y, 0);
-  const positionVector = new Vector3();
-  const dummy = new Object3D();
   const raycaster = new Raycaster();
   const rayNdc = new Vector2();
-  const coolLight = new Color(0x4a8dff);
-  const midLight = new Color(0xffe9cc);
-  const warmLight = new Color(0xff9433);
-  const coolSky = new Color(0x2d3c5e);
-  const midSky = new Color(0x4a4642);
-  const warmSky = new Color(0x5c341a);
-  const coolFloor = new Color(0x3a6bd8);
-  const midFloor = new Color(0xc9b89c);
-  const warmFloor = new Color(0xf5842c);
-  const coolHall = new Color(0x3e72de);
-  const midHall = new Color(0xb5a68e);
-  const warmHall = new Color(0xeb7f28);
-  const paperCoolEmissive = new Color(0x8e806a);
-  const paperFlameEmissive = new Color(0x9abde8);
-  const paperWarmEmissive = new Color(0xe8bd82);
+  const bufferSize = new Vector2();
+  const cupHitProxy = goblet.hitProxy;
 
-  const rampColour = (out: Color, a: Color, b: Color, c: Color, t: number): void => {
-    if (t < 0.5) {
-      out.copy(a).lerp(b, t * 2);
-    } else {
-      out.copy(b).lerp(c, t * 2 - 1);
-    }
+  const wake = () => {
+    wokenAt ??= (performance.now() - start) / 1000;
+  };
+
+  /** The fire gathers and flares, and a ring of light rolls out from the Age Line. */
+  const flare = (power: number) => {
+    ignite = Math.max(ignite, power);
+    ageLine.pulse(power);
   };
 
   const syncCursor = () => {
@@ -1413,6 +400,7 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     ) {
       hovered = false;
       syncCursor();
+      flare(0.5);
       options.onGobletClick();
       return;
     }
@@ -1529,16 +517,19 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   const applyCamera = (layout: HallLayout, time: number) => {
     const pxPerUnit = layout.scale * 100;
     const baseDistance = height / (2 * Math.tan(MathUtils.degToRad(currentFov / 2)) * pxPerUnit);
-    const distance = baseDistance * orbitDistScale;
+    // A landed application punches the camera in a hair, then lets it breathe back out.
+    const distance =
+      baseDistance *
+      orbitDistScale *
+      (1 - 0.035 * ignite * ignite) *
+      MathUtils.lerp(ASLEEP_DISTANCE, 1, awake);
 
-    const isOrbitIdle = mode === 'arrival' && !dragging && Math.abs(orbitAzimuthVel) < 0.02;
     let ambientAz = 0;
     let ambientEl = 0;
     if (mode === 'arrival') {
-      if (isOrbitIdle) {
-        ambientAz = Math.sin(time * 0.14) * 0.022;
-        ambientEl = Math.sin(time * 0.09) * 0.005;
-      }
+      // A slow pendulum round the Goblet, so the candles and windows drift in parallax behind it.
+      ambientAz = Math.sin(time * 0.13) * 0.05 * arrivalSway;
+      ambientEl = Math.sin(time * 0.09) * 0.007 * arrivalSway;
     } else {
       const swayAz = mode === 'aiming' ? 0.012 : 0.04;
       const ptrAz = mode === 'aiming' ? 0.018 : 0.06;
@@ -1576,7 +567,7 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     const invCamR = camR > 1e-4 ? 1 / camR : 0;
     const camUx = camera.position.x * invCamR;
     const camUz = camera.position.z * invCamR;
-    for (const section of ringSections) {
+    for (const section of hall.ringSections) {
       section.group.visible = !clipNear || section.dx * camUx + section.dz * camUz < 0.25;
     }
   };
@@ -1606,12 +597,29 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     };
   };
 
+  /** Sizes the canvas and every buffer for the viewport, within the current quality tier. */
   const resize = (nextWidth: number, nextHeight: number) => {
     width = Math.max(1, nextWidth);
     height = Math.max(1, nextHeight);
+    const tier = tiers[tierIndex];
+    if (tier !== undefined) {
+      pixelRatio = pixelRatioFor(tier, width, height, window.devicePixelRatio || 1);
+      edgeSamples = edgeSamplesFor(tier, pixelRatio);
+      postfx.setBloomEnabled(tier.bloom);
+    }
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
+    renderer.getDrawingBufferSize(bufferSize);
+    postfx.setSize(bufferSize.x, bufferSize.y, edgeSamples);
   };
   resize(width, height);
+
+  const applyQuality = (nextTier: number) => {
+    if (nextTier !== tierIndex) {
+      tierIndex = nextTier;
+      resize(width, height);
+    }
+  };
 
   const approach = (value: number, goal: number, rate: number, dt: number) =>
     value + (goal - value) * (1 - Math.exp(-rate * dt));
@@ -1622,9 +630,11 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     }
     frame = requestAnimationFrame(tick);
     const now = performance.now();
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const frameMs = now - last;
+    const dt = Math.min(0.1, frameMs / 1000);
     last = now;
     const time = (now - start) / 1000;
+    applyQuality(governor.sample(frameMs));
 
     current.rimX = approach(current.rimX, target.rimX, 3.8, dt);
     current.rimY = approach(current.rimY, target.rimY, 3.8, dt);
@@ -1653,6 +663,9 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       orbitDistScale = approach(orbitDistScale, mode === 'burning' ? 0.94 : 1, 3.8, dt);
       orbitDistScaleGoal = orbitDistScale;
     }
+    // The idle pendulum eases out while the visitor holds the orbit, and back in once they let go.
+    const orbitIdle = !dragging && Math.abs(orbitAzimuthVel) < 0.02;
+    arrivalSway = approach(arrivalSway, orbitIdle ? 1 : 0, orbitIdle ? 0.9 : 6, dt);
 
     // Practice-mode brief warm crimson-gold pulse that cools smoothly back to cobalt blue.
     if (burnPulseHold > 0) {
@@ -1671,6 +684,28 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     embers = approach(embers, mode === 'receipt' ? 1 : 0, 0.6, dt);
     ignite = approach(ignite, 0, 1.5, dt);
 
+    if (awake < 1 && wokenAt !== undefined) {
+      const p = MathUtils.clamp((time - wokenAt - AWAKE_DELAY_S) / AWAKE_DURATION_S, 0, 1);
+      if (p > 0 && awake === 0) {
+        // The first breath: a ring of light rolls out across the floor and the hall follows it.
+        ageLine.pulse(0.7);
+      }
+      awake = p * p * (3 - 2 * p);
+      if (awake >= 1) {
+        nextIdleFlare = time + IDLE_FLARE_MIN_GAP_S;
+      }
+    }
+    if (mode === 'burning') {
+      if (time >= nextBurningPulse) {
+        ageLine.pulse(0.6);
+        nextBurningPulse = time + BURNING_PULSE_GAP_S;
+      }
+    } else if (awake >= 1 && time >= nextIdleFlare) {
+      flare(mode === 'aiming' ? 0.2 : 0.34);
+      nextIdleFlare =
+        time + IDLE_FLARE_MIN_GAP_S + Math.random() * (IDLE_FLARE_MAX_GAP_S - IDLE_FLARE_MIN_GAP_S);
+    }
+
     // Cup-only silhouette outline glow:
     // - Desktop / fine pointer: un-outlined at rest (`0`), fades crisply to `1` on hover.
     // - Mobile / coarse pointer: un-outlined initially (`0`); once `idleOutline` activates 3s after
@@ -1684,114 +719,48 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       }
     }
     outlineLevel = approach(outlineLevel, outlineGoal, outlineGoal > outlineLevel ? 9.5 : 7.5, dt);
-    outlineUniform.value = outlineLevel;
-    const showOutline = outlineLevel > 0.004;
-    outlineInner.visible = showOutline;
-    outlineHalo.visible = showOutline;
-    outlineFresnel.visible = showOutline;
 
     applyCamera(current, time);
+    pointScale.value = (height * pixelRatio) / (2 * Math.tan(MathUtils.degToRad(currentFov / 2)));
 
     const flicker =
       0.86 +
       Math.sin(time * 13.1) * 0.05 +
       Math.sin(time * 7.3 + 1.2) * 0.06 +
       Math.sin(time * 23.7) * 0.03;
-    rampColour(flameLight.color, coolLight, midLight, warmLight, burn);
-    flameLight.intensity = (26 + burn * 34 + ignite * 30) * flicker;
-    innerLight.color.copy(flameLight.color);
-    innerLight.intensity = (6.5 + burn * 8) * flicker;
-    rampColour(floorLight.color, coolFloor, midFloor, warmFloor, burn);
-    floorLight.intensity = (16 + burn * 20) * (0.92 + 0.08 * flicker);
-    rampColour(hallLight.color, coolHall, midHall, warmHall, burn);
-    hallLight.intensity = (310 + burn * 180 + ignite * 110) * (0.92 + 0.08 * flicker);
-    rampColour(hemi.color, coolSky, midSky, warmSky, burn);
-    runeMaterial.emissiveIntensity = 0.3 + burn * 0.6 + ignite * 0.4 + outlineLevel * 0.18;
-    glowUniforms.uFlicker.value = flicker;
-    glowUniforms.uIntensity.value = 0.52 + burn * 0.35 + ignite * 0.3;
+    const frameState: Frame = {
+      time,
+      dt,
+      burn,
+      ignite,
+      awake,
+      flicker,
+      attention: outlineLevel,
+      embers,
+      candlelight: 1 - Math.min(1, burn * 0.9 + ignite * 0.45) * 0.8,
+      camera,
+    };
+    lights.update(frameState);
+    moonlight.update(frameState);
+    candles.update(frameState, FOG_DENSITY);
+    goblet.update(frameState, outlineLevel);
+    flame.update(frameState, flakeLevel);
+    ageLine.update(frameState);
+    hall.update(frameState, ageLine.inscription());
+    paper.update(now, burn);
+    fog.color.copy(HAZE_REST).lerp(HAZE_BURNING, burn);
 
-    flameUniforms.uTime.value = time;
-    flameUniforms.uBurn.value = burn;
-    flameUniforms.uIgnite.value = ignite;
-    sparkUniforms.uTime.value = time;
-    sparkUniforms.uBurn.value = burn;
-    sparkUniforms.uIgnite.value = ignite;
-    sparkUniforms.uWarmEmbers.value = embers;
-    floorUniforms.uTime.value = time;
-    floorUniforms.uBurn.value = burn;
-    windowUniforms.uBurn.value = burn;
-    dustUniforms.uTime.value = time;
-    dustUniforms.uBurn.value = burn;
-
-    // Flame sheets face the camera around the vertical axis and tower when it flares.
-    flame.rotation.y = Math.atan2(camera.position.x, camera.position.z);
-    const tower = 1 + burn * 0.42 + ignite * 0.3;
-    for (const layer of flameLayers) {
-      layer.mesh.scale.y = layer.baseHeight * tower;
+    postfx.render(scene, camera, {
+      time,
+      exposure: EXPOSURE,
+      bloom: BLOOM * (1 + burn * 0.25 + ignite * 0.35),
+      flash: ignite * ignite,
+      warmth: burn,
+    });
+    if (!firstFrameShown) {
+      firstFrameShown = true;
+      options.onFirstFrame?.();
     }
-
-    // Active 3D depth-occluded folded paper flight.
-    if (activeFlight !== undefined) {
-      const elapsedS = (now - activeFlight.startedAt) / 1000;
-      const sample = sampleTrajectory(activeFlight.trajectory, elapsedS);
-      paperGroup.visible = sample.opacity > 0.01;
-      paperGroup.position.set(sample.pos.x, sample.pos.y, sample.pos.z);
-      paperGroup.rotation.set(sample.rot.x, sample.rot.y, sample.rot.z);
-      paperFrontMat.opacity = sample.opacity;
-      paperEdgeMat.opacity = sample.opacity;
-
-      // Catch gentle blue/amber firelight as the paper nears the burning mouth without blowing out.
-      const distToFlame = Math.hypot(sample.pos.x, sample.pos.y - (RIM_Y + 0.6), sample.pos.z);
-      const glowFactor = Math.max(0, 1 - distToFlame / 3.8);
-      const targetEmissive = burn > 0.35 ? paperWarmEmissive : paperFlameEmissive;
-      paperFrontMat.emissive.copy(paperCoolEmissive).lerp(targetEmissive, glowFactor * 0.45);
-      paperFrontMat.emissiveIntensity = 0.34 + glowFactor * 0.24 + (sample.plunged ? 0.35 : 0);
-
-      if (
-        activeFlight.trajectory.kind === 'hit' &&
-        !activeFlight.hitRimFired &&
-        elapsedS >= activeFlight.trajectory.eventTime
-      ) {
-        activeFlight.hitRimFired = true;
-        activeFlight.onHitRim?.();
-      }
-
-      if (elapsedS >= activeFlight.trajectory.totalDuration) {
-        const done = activeFlight.onComplete;
-        activeFlight = undefined;
-        paperGroup.visible = false;
-        done();
-      }
-    }
-
-    // Curling charred-gold flakes rising from the rim.
-    flakes.visible = flakeLevel > 0.01;
-    if (flakes.visible) {
-      flakeData.forEach((flake, index) => {
-        const active = index / flakeCount < flakeLevel;
-        const age = (time * (0.6 + burn * 0.5) + flake.offset) % flake.life;
-        const p = age / flake.life;
-        positionVector.set(
-          Math.sin(flake.drift + age * 1.4) * (0.25 + p * 0.9),
-          RIM_Y + 0.3 + p * (2.6 + burn * 1.6),
-          Math.cos(flake.drift + age * 1.1) * (0.2 + p * 0.6),
-        );
-        dummy.position.copy(positionVector);
-        dummy.rotation.set(age * flake.spin.x, age * flake.spin.y, age * flake.spin.z);
-        const size = active ? (1 - p) * (0.6 + flake.seed * 0.8) : 0;
-        dummy.scale.setScalar(size);
-        dummy.updateMatrix();
-        flakes.setMatrixAt(index, dummy.matrix);
-        flakeColour.copy(glowing).lerp(charred, Math.min(1, p * 1.6 + (1 - burn) * 0.5));
-        flakes.setColorAt(index, flakeColour);
-      });
-      flakes.instanceMatrix.needsUpdate = true;
-      if (flakes.instanceColor !== null) {
-        flakes.instanceColor.needsUpdate = true;
-      }
-    }
-
-    renderer.render(scene, camera);
   };
 
   const onVisibility = () => {
@@ -1801,7 +770,7 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       clearOrbitPointers();
       return;
     }
-    if (!running && !lost) {
+    if (compiled && !running && !lost && !disposed) {
       running = true;
       last = performance.now();
       frame = requestAnimationFrame(tick);
@@ -1817,6 +786,7 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
     running = false;
     cancelAnimationFrame(frame);
     clearOrbitPointers();
+    interruptCompile();
     options.onContextLost();
   };
 
@@ -1828,7 +798,34 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   document.addEventListener('visibilitychange', onVisibility);
   syncCursor();
   applyCamera(current, 0);
-  frame = requestAnimationFrame(tick);
+
+  // three polls each program every 10 ms until it links, and a lost context never answers, so a
+  // context loss or `dispose()` settles the wait itself.
+  let interruptCompile = () => {};
+  const interrupted = new Promise<void>(resolve => {
+    interruptCompile = resolve;
+  });
+  const startRendering = () => {
+    if (disposed || lost) {
+      return;
+    }
+    compiled = true;
+    if (document.hidden) {
+      // `onVisibility` starts the loop when the visitor comes back.
+      return;
+    }
+    running = true;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  };
+  Promise.race([postfx.compileAsync(scene, camera), interrupted]).then(startRendering, () => {
+    if (disposed || lost) {
+      return;
+    }
+    lost = true;
+    clearOrbitPointers();
+    options.onContextLost();
+  });
 
   const engine: GobletEngine = {
     setMode: next => {
@@ -1841,6 +838,8 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
         // Shortest angular path back to front-facing 0.
         orbitAzimuth = wrapAngle(orbitAzimuth);
         orbitAzimuthGoal = 0;
+        // Nobody writes an application to a sleeping Goblet.
+        wake();
       }
       if (next === 'arrival') {
         interacted = false;
@@ -1864,35 +863,21 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       idleOutline = active;
     },
     getThrowStartWorld,
-    launchPaper: (trajectory, callbacks) => {
-      activeFlight = {
-        trajectory,
-        startedAt: performance.now(),
-        onHitRim: callbacks.onHitRim,
-        onComplete: callbacks.onComplete,
-        hitRimFired: false,
-      };
-      const initial = sampleTrajectory(trajectory, 0);
-      paperGroup.position.set(initial.pos.x, initial.pos.y, initial.pos.z);
-      paperGroup.rotation.set(initial.rot.x, initial.rot.y, initial.rot.z);
-      paperFrontMat.opacity = 1;
-      paperEdgeMat.opacity = 1;
-      paperGroup.visible = true;
-    },
-    cancelPaper: () => {
-      activeFlight = undefined;
-      paperGroup.visible = false;
-    },
+    launchPaper: paper.launch,
+    cancelPaper: paper.cancel,
     ignite: (warmPulse = false) => {
-      ignite = 1;
+      flare(1);
       if (warmPulse) {
         burnPulse = Math.max(burnPulse, 0.35);
         burnPulseHold = 0.62;
       }
     },
+    wake,
     resize,
     dispose: () => {
+      disposed = true;
       running = false;
+      interruptCompile();
       cancelAnimationFrame(frame);
       clearOrbitPointers();
       canvas.removeEventListener('pointerdown', onCanvasPointerDown);
@@ -1904,7 +889,6 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       for (const item of disposables) {
         item.dispose();
       }
-      flakes.dispose();
       renderer.dispose();
     },
   };

@@ -9,33 +9,28 @@ type Props = {
   readonly width: number;
   readonly height: number;
   readonly visible: boolean;
+  /** `false` keeps the hall asleep (the Goblet smouldering in the dark) until it turns `true`. */
+  readonly awake: boolean;
   readonly idleOutline: boolean;
   readonly onGobletClick: () => void;
   readonly onInteract: () => void;
-  /** Receives the live engine once the lazy chunk has drawn its first frame. */
+  /** Receives the live engine once its shaders have compiled and its first frame is drawn. */
   readonly onReady: (engine: GobletEngine) => void;
-  /** WebGL refused or lost its context: the page keeps the static poster. */
+  /** WebGL refused, timed out, or lost its context: the page falls back to the static poster. */
   readonly onUnavailable: () => void;
 };
 
-const afterFirstPaint = (run: () => void): (() => void) => {
-  let cancelled = false;
-  const frame = requestAnimationFrame(() => {
-    setTimeout(() => {
-      if (!cancelled) {
-        run();
-      }
-    }, 0);
-  });
-  return () => {
-    cancelled = true;
-    cancelAnimationFrame(frame);
-  };
-};
+/**
+ * Safety watchdog for stalled network fetches or hung shader compiles (counted only while the tab
+ * is visible, so a background tab never downgrades before the visitor looks at it).
+ */
+const LOAD_TIMEOUT_MS = 10_000;
 
 /**
- * Mounts the WebGL Great Hall canvas and dynamically imports `../scene/gobletEngine` after the
- * first paint, so `three` lands in its own chunk off the critical path.
+ * Mounts the WebGL Great Hall canvas and imports `../scene/gobletEngine` (preloaded at low priority
+ * from the HTML) as soon as it mounts, so `three` lands in its own chunk off the critical path. The
+ * hall is created asleep in `arrival`, and wakes once its first frame is on screen and the visitor
+ * has answered the sound prompt, whichever comes last, so the awakening is always seen.
  */
 export const GobletCanvas = ({
   layout,
@@ -43,6 +38,7 @@ export const GobletCanvas = ({
   width,
   height,
   visible,
+  awake,
   idleOutline,
   onGobletClick,
   onInteract,
@@ -56,6 +52,7 @@ export const GobletCanvas = ({
     mode,
     width,
     height,
+    awake,
     idleOutline,
     onGobletClick,
     onInteract,
@@ -65,47 +62,108 @@ export const GobletCanvas = ({
 
   useEffect(() => {
     let disposed = false;
-    const cancel = afterFirstPaint(() => {
-      import('../scene/gobletEngine').then(
-        ({ createGobletEngine }) => {
-          const canvas = canvasRef.current;
-          if (disposed || canvas === null) {
-            return;
-          }
-          const current = latest.current;
-          const engine = createGobletEngine(canvas, {
-            width: current.width,
-            height: current.height,
-            layout: current.layout,
-            mode: current.mode,
-            onGobletClick: () => latest.current.onGobletClick(),
-            onInteract: () => latest.current.onInteract(),
-            onContextLost: () => latest.current.onUnavailable(),
-          });
-          if (engine === undefined) {
-            latest.current.onUnavailable();
-            return;
-          }
-          engine.setIdleOutline(current.idleOutline);
-          engineRef.current = engine;
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              if (!disposed) {
-                latest.current.onReady(engine);
+    let settled = false;
+    let remainingMs = LOAD_TIMEOUT_MS;
+    let timerStartedAt: number | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    const pauseTimer = () => {
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+      if (timerStartedAt !== undefined) {
+        remainingMs = Math.max(0, remainingMs - (performance.now() - timerStartedAt));
+        timerStartedAt = undefined;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        pauseTimer();
+      } else {
+        startTimer();
+      }
+    };
+
+    const settle = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      pauseTimer();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+
+    const startTimer = () => {
+      if (disposed || settled || document.hidden || timeoutId !== undefined) {
+        return;
+      }
+      timerStartedAt = performance.now();
+      timeoutId = setTimeout(() => {
+        timeoutId = undefined;
+        timerStartedAt = undefined;
+        if (!disposed && !settled) {
+          settle();
+          latest.current.onUnavailable();
+        }
+      }, remainingMs);
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    startTimer();
+
+    import('../scene/gobletEngine').then(
+      ({ createGobletEngine }) => {
+        const canvas = canvasRef.current;
+        if (disposed || settled || canvas === null) {
+          return;
+        }
+        const current = latest.current;
+        const engine: GobletEngine | undefined = createGobletEngine(canvas, {
+          width: current.width,
+          height: current.height,
+          layout: current.layout,
+          mode: current.mode,
+          dormant: current.mode === 'arrival',
+          onGobletClick: () => latest.current.onGobletClick(),
+          onInteract: () => latest.current.onInteract(),
+          onContextLost: () => {
+            settle();
+            if (!disposed) {
+              latest.current.onUnavailable();
+            }
+          },
+          onFirstFrame: () => {
+            settle();
+            if (!disposed && engine !== undefined) {
+              // Wake directly here as well as in the effect so Fast Refresh replacing an already-
+              // visible engine does not leave it dormant. `wake()` is idempotent.
+              if (latest.current.awake) {
+                engine.wake();
               }
-            });
-          });
-        },
-        () => {
-          if (!disposed) {
-            latest.current.onUnavailable();
-          }
-        },
-      );
-    });
+              latest.current.onReady(engine);
+            }
+          },
+        });
+        if (engine === undefined) {
+          settle();
+          latest.current.onUnavailable();
+          return;
+        }
+        engine.setIdleOutline(current.idleOutline);
+        engineRef.current = engine;
+      },
+      () => {
+        settle();
+        if (!disposed) {
+          latest.current.onUnavailable();
+        }
+      },
+    );
     return () => {
       disposed = true;
-      cancel();
+      settle();
       engineRef.current?.dispose();
       engineRef.current = undefined;
     };
@@ -122,6 +180,13 @@ export const GobletCanvas = ({
   useEffect(() => {
     engineRef.current?.setIdleOutline(idleOutline);
   }, [idleOutline]);
+
+  // `visible` turns `true` only once the engine has drawn its first frame, so `engineRef` is set.
+  useEffect(() => {
+    if (visible && awake) {
+      engineRef.current?.wake();
+    }
+  }, [visible, awake]);
 
   useEffect(() => {
     engineRef.current?.resize(width, height);

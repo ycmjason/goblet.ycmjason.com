@@ -1,18 +1,12 @@
 /**
- * Procedural canvas textures for the carved Goblet: hand-hewn wood grain, the worn gilt rune band,
- * and speckled blue-grey stone. Seeded so every visit carves the same cup.
+ * Procedural canvas textures for the hall: the Goblet's hand-hewn wood grain and gilt rune band,
+ * the stone of the pedestal, walls and floor, and the rune-inlaid medallion the Goblet stands on.
+ * Seeded so every visit carves the same cup. Colour canvases are sRGB albedo; the lighting that
+ * reads them is linear HDR.
  */
 import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from 'three';
-
-export const seeded = (seed: number) => {
-  let state = seed | 0;
-  return (): number => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-};
+import { seeded } from './random';
+import type { Track } from './sceneParts';
 
 const makeCanvas = (width: number, height: number) => {
   const canvas = document.createElement('canvas');
@@ -45,7 +39,7 @@ export const createWoodTextures = (): WoodTextures | undefined => {
   const random = seeded(77);
   const c = colour.context;
   const b = bump.context;
-  c.fillStyle = '#3b2717';
+  c.fillStyle = '#6e4627';
   c.fillRect(0, 0, size, size);
   b.fillStyle = '#808080';
   b.fillRect(0, 0, size, size);
@@ -54,7 +48,7 @@ export const createWoodTextures = (): WoodTextures | undefined => {
   for (let i = 0; i < 26; i += 1) {
     const x = random() * size;
     const width = 8 + random() * 40;
-    c.fillStyle = random() < 0.5 ? 'rgba(10,6,3,0.22)' : 'rgba(120,84,48,0.12)';
+    c.fillStyle = random() < 0.5 ? 'rgba(24,12,5,0.26)' : 'rgba(176,120,66,0.16)';
     for (const offset of [-size, 0, size]) {
       c.fillRect(x + offset, 0, width, size);
     }
@@ -82,7 +76,7 @@ export const createWoodTextures = (): WoodTextures | undefined => {
           b.lineTo(x, y);
         }
       }
-      c.strokeStyle = dark ? `rgba(8,4,2,${alpha})` : `rgba(150,110,70,${alpha * 0.6})`;
+      c.strokeStyle = dark ? `rgba(22,10,4,${alpha})` : `rgba(198,142,84,${alpha * 0.6})`;
       c.lineWidth = lineWidth;
       c.stroke();
       b.strokeStyle = dark ? `rgba(30,30,30,${alpha * 1.6})` : `rgba(200,200,200,${alpha})`;
@@ -98,7 +92,7 @@ export const createWoodTextures = (): WoodTextures | undefined => {
     const w = 6 + random() * 14;
     c.beginPath();
     c.ellipse(x, y, w, 2 + random() * 2, 0, 0, Math.PI);
-    c.strokeStyle = `rgba(0,0,0,${0.18 + random() * 0.2})`;
+    c.strokeStyle = `rgba(12,6,2,${0.2 + random() * 0.22})`;
     c.lineWidth = 1;
     c.stroke();
     b.beginPath();
@@ -115,7 +109,7 @@ export const createWoodTextures = (): WoodTextures | undefined => {
     for (let ring = 6; ring > 0; ring -= 1) {
       c.beginPath();
       c.ellipse(x, y, ring * 3.2, ring * 5.5, 0, 0, Math.PI * 2);
-      c.strokeStyle = `rgba(10,5,2,${0.12 + ring * 0.02})`;
+      c.strokeStyle = `rgba(20,9,3,${0.14 + ring * 0.02})`;
       c.stroke();
     }
   }
@@ -215,20 +209,53 @@ const RUNES: readonly (readonly (readonly [number, number])[])[][] = [
   ],
 ];
 
-export const createRuneTexture = (): CanvasTexture | undefined => {
+type Glyph = (typeof RUNES)[number];
+
+const strokeGlyph = (
+  c: CanvasRenderingContext2D,
+  glyph: Glyph,
+  x: number,
+  y: number,
+  scale: number,
+): void => {
+  for (const stroke of glyph) {
+    c.beginPath();
+    stroke.forEach(([px, py], i) => {
+      if (i === 0) {
+        c.moveTo(x + px * scale, y + py * scale);
+      } else {
+        c.lineTo(x + px * scale, y + py * scale);
+      }
+    });
+    c.stroke();
+  }
+};
+
+export type RuneTextures = {
+  /** The gilt-painted band as it looks unlit. */
+  readonly map: CanvasTexture;
+  /** A soft mask of the same strokes, for the light that wakes inside them. */
+  readonly glow: CanvasTexture;
+};
+
+export const createRuneTextures = (): RuneTextures | undefined => {
   const width = 2048;
   const height = 128;
-  const canvas = makeCanvas(width, height);
-  if (canvas === undefined) {
+  const band = makeCanvas(width, height);
+  const glow = makeCanvas(width / 2, height / 2);
+  if (band === undefined || glow === undefined) {
     return undefined;
   }
-  const c = canvas.context;
+  const c = band.context;
+  const g = glow.context;
   const gradient = c.createLinearGradient(0, 0, 0, height);
   gradient.addColorStop(0, '#1a110a');
   gradient.addColorStop(0.5, '#0d0805');
   gradient.addColorStop(1, '#1a110a');
   c.fillStyle = gradient;
   c.fillRect(0, 0, width, height);
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, width / 2, height / 2);
 
   // Gilt rules at the top and bottom of the carved band.
   c.fillStyle = '#c8a55a';
@@ -241,30 +268,33 @@ export const createRuneTexture = (): CanvasTexture | undefined => {
   const random = seeded(31);
   const cellWidth = 64;
   const scale = 4.6;
-  const glyphHeight = 16 * scale;
-  const top = (height - glyphHeight) / 2;
+  const top = (height - 16 * scale) / 2;
   c.lineCap = 'square';
   c.lineJoin = 'miter';
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.scale(0.5, 0.5);
   for (let x = 12, index = 0; x < width - cellWidth / 2; x += cellWidth, index += 1) {
     const glyph = RUNES[(index * 5 + Math.floor(random() * 3)) % RUNES.length] ?? [];
     const worn = 0.6 + random() * 0.4;
-    for (const stroke of glyph) {
-      c.beginPath();
-      stroke.forEach(([px, py], i) => {
-        const sx = x + px * scale;
-        const sy = top + py * scale;
-        if (i === 0) {
-          c.moveTo(sx, sy);
-        } else {
-          c.lineTo(sx, sy);
-        }
-      });
-      c.strokeStyle = `rgba(214,178,104,${worn})`;
-      c.lineWidth = 6;
-      c.stroke();
-      c.strokeStyle = `rgba(255,236,186,${worn * 0.35})`;
-      c.lineWidth = 2;
-      c.stroke();
+    c.strokeStyle = `rgba(214,178,104,${worn})`;
+    c.lineWidth = 6;
+    strokeGlyph(c, glyph, x, top, scale);
+    c.strokeStyle = `rgba(255,236,186,${worn * 0.35})`;
+    c.lineWidth = 2;
+    strokeGlyph(c, glyph, x, top, scale);
+
+    // The glow: a wide soft halo under a thin hot filament, both wrapped across the seam.
+    for (const offset of [0, -width, width]) {
+      g.shadowColor = 'rgba(255,255,255,0.9)';
+      g.shadowBlur = 14;
+      g.strokeStyle = 'rgba(255,255,255,0.5)';
+      g.lineWidth = 8;
+      strokeGlyph(g, glyph, x + offset, top, scale);
+      g.shadowBlur = 0;
+      g.strokeStyle = 'rgba(255,255,255,0.95)';
+      g.lineWidth = 2.6;
+      strokeGlyph(g, glyph, x + offset, top, scale);
     }
   }
   // Rubbed wear.
@@ -272,7 +302,7 @@ export const createRuneTexture = (): CanvasTexture | undefined => {
     c.fillStyle = `rgba(13,8,5,${0.2 + random() * 0.5})`;
     c.fillRect(random() * width, random() * height, 1 + random() * 5, 1 + random() * 3);
   }
-  return finish(canvas.canvas, true);
+  return { map: finish(band.canvas, true), glow: finish(glow.canvas, false) };
 };
 
 export const createStoneTexture = (): CanvasTexture | undefined => {
@@ -283,13 +313,13 @@ export const createStoneTexture = (): CanvasTexture | undefined => {
   }
   const c = canvas.context;
   const random = seeded(11);
-  c.fillStyle = '#7d8597';
+  c.fillStyle = '#8a8f9c';
   c.fillRect(0, 0, size, size);
   for (let i = 0; i < 2600; i += 1) {
     const dark = random() < 0.55;
     c.fillStyle = dark
-      ? `rgba(10,12,18,${0.15 + random() * 0.35})`
-      : `rgba(200,210,235,${0.05 + random() * 0.12})`;
+      ? `rgba(18,20,26,${0.15 + random() * 0.35})`
+      : `rgba(214,218,232,${0.05 + random() * 0.12})`;
     c.fillRect(random() * size, random() * size, 1 + random() * 2, 1 + random() * 2);
   }
   const texture = finish(canvas.canvas, true);
@@ -297,31 +327,49 @@ export const createStoneTexture = (): CanvasTexture | undefined => {
   return texture;
 };
 
-export type StoneSurfaceTextures = { readonly map: CanvasTexture; readonly bump: CanvasTexture };
+export type StoneSurfaceTextures = {
+  readonly map: CanvasTexture;
+  readonly bump: CanvasTexture;
+  /** Roughness in the green channel: worn slabs polish, mortar stays matt. */
+  readonly rough: CanvasTexture;
+};
 
-/** Seamless dark Gothic flagstone paving slabs + bump map for the 3D Great Hall floor. */
+/** A slab's grey, nudged warm or cool so neighbouring stones never match. */
+const slabColour = (tone: number, warmth: number): string =>
+  `rgb(${Math.round(tone + warmth * 9)},${Math.round(tone + 2)},${Math.round(tone + 9 - warmth * 11)})`;
+
+const grey = (value: number): string => {
+  const v = Math.round(Math.min(255, Math.max(0, value)));
+  return `rgb(${v},${v},${v})`;
+};
+
+/** Seamless Gothic flagstone paving, with bump and roughness, for the Great Hall floor. */
 export const createFlagstoneTextures = (): StoneSurfaceTextures | undefined => {
   const size = 512;
   const colour = makeCanvas(size, size);
   const bump = makeCanvas(size, size);
-  if (colour === undefined || bump === undefined) {
+  const rough = makeCanvas(size, size);
+  if (colour === undefined || bump === undefined || rough === undefined) {
     return undefined;
   }
   const c = colour.context;
   const b = bump.context;
+  const r = rough.context;
   const random = seeded(211);
 
-  // Dark mortar bed.
-  c.fillStyle = '#090b12';
+  // Mortar bed, only a little darker than the stone so the paving never reads as a grid.
+  c.fillStyle = '#5c5e67';
   c.fillRect(0, 0, size, size);
   b.fillStyle = '#181818';
   b.fillRect(0, 0, size, size);
+  r.fillStyle = grey(244);
+  r.fillRect(0, 0, size, size);
 
   const rows = 4;
   const cols = 4;
   const rowH = size / rows;
   const colW = size / cols;
-  const gap = 5;
+  const gap = 3;
 
   for (let row = 0; row < rows; row += 1) {
     const stagger = (row % 2) * (colW * 0.5);
@@ -330,52 +378,75 @@ export const createFlagstoneTextures = (): StoneSurfaceTextures | undefined => {
       const y = row * rowH + gap * 0.5;
       const w = colW - gap;
       const h = rowH - gap;
-      const shade = 48 + Math.floor(random() * 24);
-      const blue = shade + 16 + Math.floor(random() * 10);
-      c.fillStyle = `rgb(${shade},${shade + 6},${blue})`;
+      c.fillStyle = slabColour(108 + random() * 12, random() - 0.35);
       c.fillRect(x, y, w, h);
 
-      // Subtle bevel catch along top/left slab lips so grazing flame light reads distance.
-      c.strokeStyle = 'rgba(175,198,242,0.14)';
+      // A worn lip along each slab so grazing firelight reads the joints.
+      c.strokeStyle = 'rgba(214,224,246,0.1)';
       c.lineWidth = 1.5;
       c.strokeRect(x + 1, y + 1, w - 2, h - 2);
-
-      // Soft darker border right next to the mortar.
-      c.strokeStyle = 'rgba(5,7,12,0.45)';
+      c.strokeStyle = 'rgba(8,9,12,0.12)';
       c.lineWidth = 2;
       c.strokeRect(x, y, w, h);
 
-      const bVal = 152 + Math.floor(random() * 44);
-      b.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      const height = 152 + Math.floor(random() * 44);
+      b.fillStyle = grey(height);
       b.fillRect(x + 2, y + 2, w - 4, h - 4);
       b.strokeStyle = 'rgb(90,90,90)';
       b.lineWidth = 3;
       b.strokeRect(x + 1, y + 1, w - 2, h - 2);
+
+      r.fillStyle = grey(84 + random() * 16);
+      r.fillRect(x, y, w, h);
     }
   }
 
-  // Worn mineral speckles & hairline cracks.
+  // Mineral speckle, hairline wear, and a few polished patches where centuries of feet passed.
   for (let i = 0; i < 4200; i += 1) {
     const px = random() * size;
     const py = random() * size;
     const dark = random() < 0.58;
     c.fillStyle = dark
-      ? `rgba(6,8,14,${0.12 + random() * 0.25})`
-      : `rgba(170,192,232,${0.03 + random() * 0.08})`;
+      ? `rgba(10,11,16,${0.12 + random() * 0.25})`
+      : `rgba(206,216,238,${0.03 + random() * 0.08})`;
     c.fillRect(px, py, 1 + random() * 3, 1 + random() * 2);
     b.fillStyle = dark ? 'rgba(60,60,60,0.22)' : 'rgba(220,220,220,0.14)';
     b.fillRect(px, py, 1 + random() * 2, 1 + random() * 2);
   }
+  for (let i = 0; i < 26; i += 1) {
+    const px = random() * size;
+    const py = random() * size;
+    const radius = 18 + random() * 46;
+    for (const [ox, oy] of [
+      [0, 0],
+      [size, 0],
+      [-size, 0],
+      [0, size],
+      [0, -size],
+    ] as const) {
+      const polish = r.createRadialGradient(px + ox, py + oy, 0, px + ox, py + oy, radius);
+      polish.addColorStop(0, 'rgba(66,66,66,0.4)');
+      polish.addColorStop(1, 'rgba(66,66,66,0)');
+      r.fillStyle = polish;
+      r.fillRect(px + ox - radius, py + oy - radius, radius * 2, radius * 2);
+    }
+  }
 
-  const map = finish(colour.canvas, true);
-  map.repeat.set(17, 17);
-  const bumpTexture = finish(bump.canvas, false);
-  bumpTexture.repeat.set(17, 17);
-  return { map, bump: bumpTexture };
+  const textures = {
+    map: finish(colour.canvas, true),
+    bump: finish(bump.canvas, false),
+    rough: finish(rough.canvas, false),
+  };
+  for (const texture of Object.values(textures)) {
+    texture.repeat.set(17, 17);
+  }
+  return textures;
 };
 
-/** Seamless dark ashlar stone courses + bump map for the Gothic chamber walls and piers. */
-export const createAshlarTextures = (): StoneSurfaceTextures | undefined => {
+export type WallTextures = { readonly map: CanvasTexture; readonly bump: CanvasTexture };
+
+/** Seamless ashlar courses, with a bump map, for the Gothic chamber walls. */
+export const createAshlarTextures = (): WallTextures | undefined => {
   const size = 512;
   const colour = makeCanvas(size, size);
   const bump = makeCanvas(size, size);
@@ -386,7 +457,7 @@ export const createAshlarTextures = (): StoneSurfaceTextures | undefined => {
   const b = bump.context;
   const random = seeded(313);
 
-  c.fillStyle = '#090b11';
+  c.fillStyle = '#16171b';
   c.fillRect(0, 0, size, size);
   b.fillStyle = '#1e1e1e';
   b.fillRect(0, 0, size, size);
@@ -404,16 +475,14 @@ export const createAshlarTextures = (): StoneSurfaceTextures | undefined => {
       const y = row * rowH + gap * 0.5;
       const w = colW - gap;
       const h = rowH - gap;
-      const tone = 56 + Math.floor(random() * 26);
-      c.fillStyle = `rgb(${tone},${tone + 7},${tone + 20})`;
+      c.fillStyle = slabColour(92 + random() * 38, random() - 0.2);
       c.fillRect(x, y, w, h);
 
-      c.strokeStyle = 'rgba(170,192,236,0.12)';
+      c.strokeStyle = 'rgba(214,222,242,0.13)';
       c.lineWidth = 1;
       c.strokeRect(x + 1, y + 1, w - 2, h - 2);
 
-      const bVal = 158 + Math.floor(random() * 42);
-      b.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      b.fillStyle = grey(158 + random() * 42);
       b.fillRect(x + 1, y + 1, w - 2, h - 2);
     }
   }
@@ -423,8 +492,8 @@ export const createAshlarTextures = (): StoneSurfaceTextures | undefined => {
     const py = random() * size;
     const dark = random() < 0.6;
     c.fillStyle = dark
-      ? `rgba(5,7,12,${0.14 + random() * 0.28})`
-      : `rgba(175,196,238,${0.03 + random() * 0.08})`;
+      ? `rgba(9,10,14,${0.14 + random() * 0.28})`
+      : `rgba(210,218,238,${0.03 + random() * 0.08})`;
     c.fillRect(px, py, 1 + random() * 2.5, 1 + random() * 2);
   }
 
@@ -433,6 +502,158 @@ export const createAshlarTextures = (): StoneSurfaceTextures | undefined => {
   const bumpTexture = finish(bump.canvas, false);
   bumpTexture.repeat.set(0.22, 0.22);
   return { map, bump: bumpTexture };
+};
+
+/** World radius of the inlaid medallion the pedestal stands on. */
+export const MEDALLION_RADIUS = 8.4;
+
+/** Concentric stone rings, inner to outer: `[inner radius, outer radius, slab count]`. */
+const MEDALLION_RINGS: readonly (readonly [number, number, number])[] = [
+  [0, 2.05, 1],
+  [2.05, 3.1, 12],
+  [3.17, 4.5, 1],
+  [4.57, 6.5, 24],
+  [6.56, 7.9, 36],
+  [7.9, MEDALLION_RADIUS, 1],
+];
+/** Brass inlay bands between the rings: `[centre radius, width]`. */
+const MEDALLION_BRASS: readonly (readonly [number, number])[] = [
+  [3.135, 0.07],
+  [4.535, 0.07],
+  [6.53, 0.06],
+];
+const MEDALLION_RUNE_RADIUS = 3.835;
+const MEDALLION_RUNE_COUNT = 24;
+
+type MedallionInk = {
+  readonly joint: string;
+  readonly stone: (ring: number, random: () => number) => string;
+  /** The inlay bands between the rings. */
+  readonly brass: string;
+  /** The inscription itself. */
+  readonly runes: string;
+};
+
+/** Paints the medallion once per map, so colour, roughness/metalness and bump always agree. */
+const paintMedallion = (c: CanvasRenderingContext2D, size: number, ink: MedallionInk): void => {
+  const random = seeded(977);
+  const centre = size / 2;
+  const px = size / (2 * MEDALLION_RADIUS);
+  c.fillStyle = ink.joint;
+  c.fillRect(0, 0, size, size);
+
+  MEDALLION_RINGS.forEach(([inner, outer, slabs], ring) => {
+    const joint = slabs > 1 ? 0.034 / ((inner + outer) / 2) : 0;
+    const offset = ring * 0.37;
+    for (let slab = 0; slab < slabs; slab += 1) {
+      const a0 = offset + (slab / slabs) * Math.PI * 2 + joint / 2;
+      const a1 = offset + ((slab + 1) / slabs) * Math.PI * 2 - joint / 2;
+      c.beginPath();
+      c.arc(centre, centre, (outer - 0.017) * px, a0, a1);
+      c.arc(centre, centre, Math.max(0, inner + 0.017) * px, a1, a0, true);
+      c.closePath();
+      c.fillStyle = ink.stone(ring, random);
+      c.fill();
+    }
+  });
+
+  c.strokeStyle = ink.brass;
+  for (const [radius, width] of MEDALLION_BRASS) {
+    c.lineWidth = width * px;
+    c.beginPath();
+    c.arc(centre, centre, radius * px, 0, Math.PI * 2);
+    c.stroke();
+  }
+
+  // The inscription: brass runes set into the dark band, read facing the Goblet.
+  const scale = (0.66 * px) / 16;
+  c.strokeStyle = ink.runes;
+  c.lineWidth = Math.max(1.4, 0.052 * px);
+  c.lineCap = 'square';
+  c.lineJoin = 'miter';
+  for (let i = 0; i < MEDALLION_RUNE_COUNT; i += 1) {
+    const glyph = RUNES[(i * 3 + 1) % RUNES.length] ?? [];
+    c.save();
+    c.translate(centre, centre);
+    c.rotate((i / MEDALLION_RUNE_COUNT) * Math.PI * 2);
+    c.translate(0, -MEDALLION_RUNE_RADIUS * px);
+    strokeGlyph(c, glyph, -5 * scale, -8 * scale, scale);
+    c.restore();
+  }
+};
+
+export type MedallionTextures = {
+  readonly map: CanvasTexture;
+  /** Roughness in green, metalness in blue. */
+  readonly surface: CanvasTexture;
+  readonly bump: CanvasTexture;
+  /** The inscription alone (and a ghost of the inlay bands), for when it answers the fire. */
+  readonly glow: CanvasTexture;
+};
+
+/** The circular inlaid floor the Goblet stands on: stone rings, brass bands, a rune inscription. */
+export const createMedallionTextures = (): MedallionTextures | undefined => {
+  const size = 1024;
+  const colour = makeCanvas(size, size);
+  const surface = makeCanvas(size / 2, size / 2);
+  const bump = makeCanvas(size / 2, size / 2);
+  const glow = makeCanvas(size / 2, size / 2);
+  if (colour === undefined || surface === undefined || bump === undefined || glow === undefined) {
+    return undefined;
+  }
+
+  /** Ring 2 is the dark inscription band; the outer border is darker again. */
+  const tone = (ring: number, random: () => number): number => {
+    if (ring === 2) {
+      return 52 + random() * 8;
+    }
+    if (ring === 5) {
+      return 70 + random() * 10;
+    }
+    return 106 + random() * 22;
+  };
+  paintMedallion(colour.context, size, {
+    joint: '#15161a',
+    stone: (ring, random) => slabColour(tone(ring, random), random() - 0.3),
+    brass: '#b8924a',
+    runes: '#b8924a',
+  });
+  // Roughness (green) and metalness (blue): polished stone, matt joints, bright brass.
+  paintMedallion(surface.context, size / 2, {
+    joint: 'rgb(0,244,0)',
+    stone: (ring, random) => `rgb(0,${Math.round(ring === 2 ? 74 : 84 + random() * 18)},0)`,
+    brass: 'rgb(0,76,255)',
+    runes: 'rgb(0,76,255)',
+  });
+  paintMedallion(bump.context, size / 2, {
+    joint: grey(40),
+    stone: (_ring, random) => grey(150 + random() * 40),
+    brass: grey(214),
+    runes: grey(214),
+  });
+  paintMedallion(glow.context, size / 2, {
+    joint: '#000',
+    stone: () => '#000',
+    brass: grey(46),
+    runes: '#fff',
+  });
+
+  const random = seeded(733);
+  const c = colour.context;
+  for (let i = 0; i < 9000; i += 1) {
+    const dark = random() < 0.6;
+    c.fillStyle = dark
+      ? `rgba(10,11,16,${0.1 + random() * 0.2})`
+      : `rgba(210,218,238,${0.03 + random() * 0.07})`;
+    c.fillRect(random() * size, random() * size, 1 + random() * 3, 1 + random() * 2);
+  }
+
+  return {
+    map: finish(colour.canvas, true),
+    surface: finish(surface.canvas, false),
+    bump: finish(bump.canvas, false),
+    glow: finish(glow.canvas, false),
+  };
 };
 
 /**
@@ -532,4 +753,42 @@ export const createFoldedPaperTexture = (paperUrl: string): CanvasTexture | unde
   img.src = paperUrl;
 
   return texture;
+};
+
+/** Every procedural texture in the hall, painted once and shared between the parts that use it. */
+export type HallTextures = {
+  readonly wood: WoodTextures | undefined;
+  readonly runes: RuneTextures | undefined;
+  readonly stone: CanvasTexture | undefined;
+  readonly flagstones: StoneSurfaceTextures | undefined;
+  readonly ashlar: WallTextures | undefined;
+  readonly medallion: MedallionTextures | undefined;
+  readonly paper: CanvasTexture | undefined;
+};
+
+export const createHallTextures = (
+  track: Track,
+  maxAnisotropy: number,
+  paperUrl: string,
+): HallTextures => {
+  const textures: HallTextures = {
+    wood: createWoodTextures(),
+    runes: createRuneTextures(),
+    stone: createStoneTexture(),
+    flagstones: createFlagstoneTextures(),
+    ashlar: createAshlarTextures(),
+    medallion: createMedallionTextures(),
+    paper: createFoldedPaperTexture(paperUrl),
+  };
+  const all = Object.values(textures).flatMap(entry => {
+    if (entry === undefined) {
+      return [];
+    }
+    return entry instanceof CanvasTexture ? [entry] : Object.values(entry);
+  });
+  for (const texture of all) {
+    texture.anisotropy = maxAnisotropy;
+    track(texture);
+  }
+  return textures;
 };

@@ -6,8 +6,13 @@ type Props = {
   readonly warm: boolean;
   readonly width: number;
   readonly height: number;
-  /** When true (WebGL 3D chamber active), suppress flat 2D arches/walls/floor strips. */
+  /**
+   * `true` while the 3D hall loads or runs: draw only the soft outer vignette, over the permanent
+   * dark base (`#hall-shell` in `index.html`), so orbiting moves a genuine 3D room.
+   */
   readonly minimal?: boolean;
+  /** `false` under reduced motion: the layers appear without fading in. */
+  readonly animate?: boolean;
 };
 
 /** One pointed Gothic window, barely lit, in sketch units around the rim centre. */
@@ -35,33 +40,33 @@ const Arch = ({
 };
 
 /**
- * The unlit Great Hall backdrop. When the live 3D WebGL stone chamber is active (`minimal`), this
- * provides only the deep base gradient and soft outer vignette so orbiting moves a genuine 3D room.
- * For the static SVG fallback / reduced-motion view, it draws the ashlar courses and pointed arches.
+ * The unlit Great Hall backdrop. While the 3D hall loads or runs (`minimal`), this draws only the
+ * soft outer vignette: the deep base gradient is `#hall-shell` in `index.html`, painted before any
+ * script, so nothing here may cover it. For the static SVG fallback / reduced-motion view, it draws
+ * the ashlar courses and pointed arches, opaque over the shell, fading in as it takes over.
  */
-export const HallBackdrop = ({ layout, warm, width, height, minimal = false }: Props) => {
+export const HallBackdrop = ({
+  layout,
+  warm,
+  width,
+  height,
+  minimal = false,
+  animate = true,
+}: Props) => {
   const { rimX, rimY, scale: s } = layout;
+  const fadeIn = animate ? 'hall-stage hall-fade-in' : 'hall-stage';
 
   if (minimal) {
     return (
-      <>
-        <div
-          className="hall-stage"
-          aria-hidden="true"
-          style={{
-            zIndex: 0,
-            background: 'linear-gradient(180deg, #0b0e16 0%, #07080c 70%, #050609 100%)',
-          }}
-        />
-        <div
-          className="hall-stage"
-          aria-hidden="true"
-          style={{
-            zIndex: 2,
-            background: `radial-gradient(ellipse at ${rimX}px ${rimY}px, transparent 42%, rgba(3,4,7,0.62) 100%)`,
-          }}
-        />
-      </>
+      <div
+        key="vignette"
+        className={fadeIn}
+        aria-hidden="true"
+        style={{
+          zIndex: 2,
+          background: `radial-gradient(ellipse at ${rimX}px ${rimY}px, transparent 42%, rgba(3,4,7,0.62) 100%)`,
+        }}
+      />
     );
   }
 
@@ -93,7 +98,7 @@ export const HallBackdrop = ({ layout, warm, width, height, minimal = false }: P
   const poolWidth = (560 * s + 80) * 2;
 
   return (
-    <div className="hall-stage" aria-hidden="true" style={{ zIndex: 0 }}>
+    <div key="poster" className={fadeIn} aria-hidden="true" style={{ zIndex: 0 }}>
       <div
         className="absolute inset-0"
         style={{ background: 'linear-gradient(180deg, #0d1018 0%, #08090d 70%, #060609 100%)' }}

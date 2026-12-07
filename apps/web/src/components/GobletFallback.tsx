@@ -4,8 +4,10 @@ import type { HallLayout } from '../scene/layout';
 
 /**
  * The static poster Goblet: a layered SVG carving drawn from the same profile as the 3D lathe.
- * Shown while `three` loads, permanently under reduced motion, and whenever WebGL is unavailable.
- * All coordinates are sketch units with the rim centre at the origin.
+ * Mounted only when the 3D hall cannot run: permanently under reduced motion, and whenever WebGL
+ * is refused or lost. (While `three` loads, the page shows the hall shell in `index.html` instead.)
+ * It fades in when it takes over from the 3D hall. All coordinates are sketch units with the rim
+ * centre at the origin.
  */
 
 const TILT = 0.22;
@@ -227,10 +229,12 @@ const StoneCylinder = ({ c, warm }: { readonly c: Cylinder; readonly warm: boole
 type Props = {
   readonly layout: HallLayout;
   readonly warm: boolean;
-  readonly visible: boolean;
+  /** `false` under reduced motion: no fade-in, no breathing, and waking is instant. */
   readonly animate: boolean;
   readonly interactive?: boolean;
   readonly idleOutline?: boolean;
+  /** The hall is still asleep: the flame burns low and the Age Line is dark, as in the 3D hall. */
+  readonly asleep?: boolean;
   readonly onGobletClick?: () => void;
 };
 
@@ -238,16 +242,16 @@ export const GobletFallback = memo(
   ({
     layout,
     warm,
-    visible,
     animate,
     interactive = false,
     idleOutline = false,
+    asleep = false,
     onGobletClick,
   }: Props) => {
     const [hovered, setHovered] = useState(false);
     const hitRef = useRef<SVGPathElement>(null);
     const { rimX, rimY, scale } = layout;
-    const canClick = visible && interactive && onGobletClick !== undefined;
+    const canClick = interactive && onGobletClick !== undefined;
     const showCupOutline = canClick && (hovered || idleOutline);
 
     useEffect(() => {
@@ -283,15 +287,20 @@ export const GobletFallback = memo(
       height: VIEW.height,
       transformOrigin: '0 0',
       transform: `translate(${rimX + VIEW.left * scale}px, ${rimY + VIEW.top * scale}px) scale(${scale})`,
-      transition: animate
-        ? 'transform 900ms cubic-bezier(.22,.7,.2,1), opacity 700ms ease'
-        : 'opacity 700ms ease',
-      opacity: visible ? 1 : 0,
+      transition: animate ? 'transform 900ms cubic-bezier(.22,.7,.2,1)' : 'none',
       pointerEvents: 'none',
     };
     const ring = warm ? WARM.ring : COOL.ring;
+    // Waking is a slow swell; under reduced motion it is an instant change of state.
+    const wake = animate
+      ? 'transform 1400ms cubic-bezier(.2,.7,.2,1), opacity 1200ms ease'
+      : 'none';
     return (
-      <div className="hall-stage" style={{ zIndex: 1 }} aria-hidden="true">
+      <div
+        className={animate ? 'hall-stage hall-fade-in' : 'hall-stage'}
+        style={{ zIndex: 1 }}
+        aria-hidden="true"
+      >
         <svg
           viewBox={`${VIEW.left} ${VIEW.top} ${VIEW.width} ${VIEW.height}`}
           style={style}
@@ -377,50 +386,52 @@ export const GobletFallback = memo(
             fill="rgba(0,0,0,0.6)"
             filter="url(#fb-blur-soft)"
           />
-          <g className={animate ? 'fallback-age-line' : undefined}>
-            <ellipse
-              cx="0"
-              cy="592"
-              rx="255"
-              ry="56"
-              fill="none"
-              stroke={ring}
-              strokeOpacity="0.5"
-              strokeWidth="5"
-              filter="url(#fb-ring-glow)"
-            />
-            <ellipse
-              cx="0"
-              cy="592"
-              rx="255"
-              ry="56"
-              fill="none"
-              stroke={ring}
-              strokeOpacity="0.75"
-              strokeWidth="1.2"
-            />
-            <ellipse
-              cx="0"
-              cy="592"
-              rx="241"
-              ry="53"
-              fill="none"
-              stroke={ring}
-              strokeOpacity="0.55"
-              strokeWidth="2.4"
-              strokeDasharray="1.2 9"
-            />
-            <ellipse
-              cx="0"
-              cy="592"
-              rx="266"
-              ry="58.5"
-              fill="none"
-              stroke={ring}
-              strokeOpacity="0.4"
-              strokeWidth="1.2"
-              strokeDasharray="5 22"
-            />
+          <g style={{ opacity: asleep ? 0.12 : 1, transition: wake }}>
+            <g className={animate ? 'fallback-age-line' : undefined}>
+              <ellipse
+                cx="0"
+                cy="592"
+                rx="255"
+                ry="56"
+                fill="none"
+                stroke={ring}
+                strokeOpacity="0.5"
+                strokeWidth="5"
+                filter="url(#fb-ring-glow)"
+              />
+              <ellipse
+                cx="0"
+                cy="592"
+                rx="255"
+                ry="56"
+                fill="none"
+                stroke={ring}
+                strokeOpacity="0.75"
+                strokeWidth="1.2"
+              />
+              <ellipse
+                cx="0"
+                cy="592"
+                rx="241"
+                ry="53"
+                fill="none"
+                stroke={ring}
+                strokeOpacity="0.55"
+                strokeWidth="2.4"
+                strokeDasharray="1.2 9"
+              />
+              <ellipse
+                cx="0"
+                cy="592"
+                rx="266"
+                ry="58.5"
+                fill="none"
+                stroke={ring}
+                strokeOpacity="0.4"
+                strokeWidth="1.2"
+                strokeDasharray="5 22"
+              />
+            </g>
           </g>
 
           {PEDESTAL.map(c => (
@@ -524,11 +535,20 @@ export const GobletFallback = memo(
           {/* The mouth, the flame, then the near lip over the flame's base */}
           <ellipse cx="0" cy="0" rx="98" ry="21" fill="url(#fb-mouth)" />
           <g style={{ mixBlendMode: 'screen' }}>
-            <g style={{ opacity: warm ? 0 : 1, transition: 'opacity 900ms ease' }}>
-              <Flame palette={COOL} id="fb-cool" />
-            </g>
-            <g style={{ opacity: warm ? 1 : 0, transition: 'opacity 600ms ease' }}>
-              <Flame palette={WARM} id="fb-warm" />
+            <g
+              style={{
+                transform: `scale(${asleep ? 0.62 : 1})`,
+                transformOrigin: '0 0',
+                opacity: asleep ? 0.8 : 1,
+                transition: wake,
+              }}
+            >
+              <g style={{ opacity: warm ? 0 : 1, transition: 'opacity 900ms ease' }}>
+                <Flame palette={COOL} id="fb-cool" />
+              </g>
+              <g style={{ opacity: warm ? 1 : 0, transition: 'opacity 600ms ease' }}>
+                <Flame palette={WARM} id="fb-warm" />
+              </g>
             </g>
             {EMBERS.map((ember, i) => (
               <circle
@@ -538,7 +558,7 @@ export const GobletFallback = memo(
                 cy={ember.y}
                 r={ember.r}
                 fill={warm && i % 2 === 0 ? '#ffd98a' : '#dbe8ff'}
-                style={{ animationDelay: ember.delay }}
+                style={{ animationDelay: ember.delay, visibility: asleep ? 'hidden' : 'visible' }}
               />
             ))}
           </g>

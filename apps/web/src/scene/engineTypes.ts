@@ -29,6 +29,8 @@ export type GobletEngine = {
   readonly cancelPaper: () => void;
   /** A landed paper: a burst of sparks and a lick of flame (`warmPulse` flares gold-crimson briefly). */
   readonly ignite: (warmPulse?: boolean) => void;
+  /** Wakes a hall created `dormant`: the fire swells, the Age Line draws itself, the candles light. */
+  readonly wake: () => void;
   readonly resize: (width: number, height: number) => void;
   readonly dispose: () => void;
 };
@@ -38,12 +40,19 @@ export type EngineOptions = {
   readonly height: number;
   readonly layout: HallLayout;
   readonly mode: EngineMode;
+  /** Start asleep (the Goblet smouldering in a dark hall) and stay so until `wake()` is called. */
+  readonly dormant: boolean;
   /** Called when the visitor clicks/taps the Goblet cup in `arrival` (not an orbit drag/pinch). */
   readonly onGobletClick: () => void;
   /** Called when the visitor performs their first 3D orbit drag (`>= 4px`) or zoom/pinch. */
   readonly onInteract: () => void;
   /** Called once if the GPU drops the context; the page then swaps to the static poster. */
   readonly onContextLost: () => void;
+  /**
+   * Called once, right after the first frame is submitted to the canvas. Shaders compile in
+   * parallel in the background first, so this may come a moment after `createGobletEngine` returns.
+   */
+  readonly onFirstFrame?: () => void;
 };
 
 export type CreateGobletEngine = (

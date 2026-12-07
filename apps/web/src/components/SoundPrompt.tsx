@@ -140,8 +140,9 @@ const SoundPromptDialog = ({
 };
 
 /**
- * Entry prompt positioned in the lower-centre band so the blazing 3D Goblet remains clearly visible
- * above it while capturing a real user gesture to unlock looping BGM and reactive fire SFX.
+ * Entry prompt positioned in the lower-centre band so the Goblet, smouldering in the sleeping hall,
+ * remains clearly visible above it while capturing a real user gesture to unlock looping BGM and
+ * reactive fire SFX. Answering it is also what wakes the hall.
  */
 export const SoundPrompt = ({
   open,

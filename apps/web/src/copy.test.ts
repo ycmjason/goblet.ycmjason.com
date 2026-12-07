@@ -11,6 +11,7 @@ import {
   PRACTICE_HIT_STAMPS,
   RECEIPT,
   SENDER_ROLE_OPTIONS,
+  STAGE_LOAD_ERROR,
   SUBMIT_ERRORS,
   THROW,
 } from './copy';
@@ -103,6 +104,7 @@ describe('public web copy invariants', () => {
       BURNING,
       HUMAN_CHECK,
       RECEIPT,
+      STAGE_LOAD_ERROR,
       SUBMIT_ERRORS,
     ]).join('\n');
     expect(all).not.toMatch(/\p{Extended_Pictographic}/u);

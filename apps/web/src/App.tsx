@@ -1,9 +1,16 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApplicationSheet } from './components/ApplicationSheet';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ArrivalStage } from './components/ArrivalStage';
 import { AudioControls } from './components/AudioControls';
-import { type FoldOriginRect, FoldTransition } from './components/FoldTransition';
+import type { FoldOriginRect } from './components/FoldTransition';
 import { GobletCanvas } from './components/GobletCanvas';
 import { GobletFallback } from './components/GobletFallback';
 import { HallBackdrop } from './components/HallBackdrop';
@@ -11,7 +18,7 @@ import { Lockup, UtilityLinks, Whisper } from './components/HallChrome';
 import { HumanCheckOverlay } from './components/HumanCheckOverlay';
 import { ReceiptSheet } from './components/ReceiptSheet';
 import { SoundPrompt } from './components/SoundPrompt';
-import { ThrowStage } from './components/ThrowStage';
+import { LazyStage } from './components/StageBoundary';
 import { TurnstileHost } from './components/TurnstileHost';
 import { useHumanCheckOpen } from './hooks/useHumanCheckOpen';
 import {
@@ -22,6 +29,13 @@ import {
 import { useViewport } from './hooks/useViewport';
 import { analytics } from './lib/analytics';
 import { gobletAudio } from './lib/audio';
+import {
+  type HallRenderer,
+  hallRendererFor,
+  initialHallRenderer,
+  isDeferredWorkDue,
+  shouldShowPoster,
+} from './lib/hallRenderer';
 import type { EngineMode, GobletEngine } from './scene/engineTypes';
 import {
   computeHallLayout,
@@ -46,7 +60,31 @@ const MOBILE_OUTLINE_DELAY_MS = 3_000;
 const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
 const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
 
-type Renderer = 'fallback' | 'webgl';
+/** Analytics loads once the hall settles, or after this long at the latest. */
+const ANALYTICS_DEADLINE_MS = 3_000;
+
+// The heavy interactive stages (and `@goblet/api`, `effect` and the throw physics they pull in)
+// stay out of the boot chunk and prefetch once the hall settles (`prefetchStages`). `ReceiptSheet`
+// stays eager (~1 kB gz, zero extra deps) so a confirmed submission can never fail to render.
+const loadApplicationSheet = () =>
+  import('./components/ApplicationSheet').then(module => ({ default: module.ApplicationSheet }));
+const loadFoldTransition = () =>
+  import('./components/FoldTransition').then(module => ({ default: module.FoldTransition }));
+const loadThrowStage = () =>
+  import('./components/ThrowStage').then(module => ({ default: module.ThrowStage }));
+
+const prefetchStages = (): void => {
+  for (const load of [loadApplicationSheet, loadFoldTransition, loadThrowStage]) {
+    load().then(
+      () => undefined,
+      () => undefined,
+    );
+  }
+};
+
+const wrapDesktopSheet = (node: ReactNode) => (
+  <div className="paper-shadow h-full rotate-[-0.55deg]">{node}</div>
+);
 
 export const App = () => {
   const stage = useGoblet(state => state.stage);
@@ -59,7 +97,7 @@ export const App = () => {
   const isDesktop = width >= DESKTOP_MIN_WIDTH;
   const coarse = useMediaQuery(COARSE_POINTER_QUERY);
   const reducedMotion = usePrefersReducedMotion();
-  const [renderer, setRenderer] = useState<Renderer>('fallback');
+  const [renderer, setRenderer] = useState<HallRenderer>(() => initialHallRenderer(reducedMotion));
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [idleOutline, setIdleOutline] = useState(false);
   const [fallbackWarm, setFallbackWarm] = useState(false);
@@ -75,6 +113,48 @@ export const App = () => {
   const warm = stage === 'burning' || fallbackWarm;
   const useWebgl = !reducedMotion && !webglUnavailable;
   const isMobileLike = !isDesktop || coarse;
+  // Latches: once deferred work has started it stays started (the Turnstile widget mounts once).
+  const [deferredStarted, setDeferredStarted] = useState(false);
+  const deferredDue = isDeferredWorkDue(renderer, stage);
+  const deferredReady = deferredStarted || deferredDue;
+
+  useEffect(() => {
+    if (deferredDue) {
+      setDeferredStarted(true);
+    }
+  }, [deferredDue]);
+
+  useEffect(() => {
+    if (deferredReady) {
+      prefetchStages();
+    }
+  }, [deferredReady]);
+
+  // Analytics (`posthog-js`) waits for the hall to settle (or `ANALYTICS_DEADLINE_MS` at the
+  // latest) so its chunk does not compete with the 3D scene. Trade-off: visitors who leave before
+  // either fires are not counted. `init` only ever boots once.
+  useEffect(() => {
+    if (deferredReady) {
+      analytics.init();
+      return;
+    }
+    const timer = setTimeout(() => analytics.init(), ANALYTICS_DEADLINE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [deferredReady]);
+
+  // The hall shell in `index.html` lives outside React; it fades its ember out once the hall
+  // settles or the visitor leaves `arrival` mid-load.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.renderer = renderer;
+    root.dataset.stage = stage;
+    return () => {
+      delete root.dataset.renderer;
+      delete root.dataset.stage;
+    };
+  }, [renderer, stage]);
 
   const clearOutlineTimer = useCallback(() => {
     if (outlineTimerRef.current !== undefined) {
@@ -92,13 +172,17 @@ export const App = () => {
     return clearOutlineTimer;
   }, [stage, isMobileLike, clearOutlineTimer]);
 
-  // Allow pressing Escape in `form` (when no human-check overlay is up) to glide back to arrival.
+  // Allow pressing Escape in `form` (or while `FoldTransition` is still loading) to step back.
   useEffect(() => {
-    if (stage !== 'form' || humanCheckOpen) {
+    if ((stage !== 'form' && stage !== 'folding') || humanCheckOpen) {
       return;
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) {
+        return;
+      }
+      if (stage === 'folding') {
+        gobletStore.getState().unfold();
         return;
       }
       const active = event.target;
@@ -263,8 +347,8 @@ export const App = () => {
   useEffect(() => {
     if (!useWebgl) {
       engineRef.current = undefined;
-      setRenderer('fallback');
     }
+    setRenderer(current => hallRendererFor(current, useWebgl));
   }, [useWebgl]);
 
   const sheetWidth = desktopSheetWidth(width);
@@ -312,6 +396,8 @@ export const App = () => {
   const isTossChrome = stage === 'folding' || stage === 'throw' || stage === 'burning';
   const showDesktopSideChrome = isDesktop && (stage === 'form' || stage === 'receipt');
 
+  const showPoster = shouldShowPoster(renderer, stage);
+
   return (
     <div
       className="relative min-h-dvh"
@@ -327,17 +413,20 @@ export const App = () => {
           warm={warm}
           width={width}
           height={height}
-          minimal={renderer === 'webgl'}
-        />
-        <GobletFallback
-          layout={layout}
-          warm={warm}
-          visible={renderer === 'fallback'}
+          minimal={!showPoster}
           animate={!reducedMotion}
-          interactive={stage === 'arrival'}
-          idleOutline={idleOutline}
-          onGobletClick={onGobletClick}
         />
+        {showPoster ? (
+          <GobletFallback
+            layout={layout}
+            warm={warm}
+            animate={!reducedMotion}
+            interactive={stage === 'arrival'}
+            idleOutline={idleOutline}
+            asleep={soundPromptOpen}
+            onGobletClick={onGobletClick}
+          />
+        ) : null}
         {useWebgl ? (
           <GobletCanvas
             layout={layout}
@@ -345,6 +434,7 @@ export const App = () => {
             width={width}
             height={height}
             visible={renderer === 'webgl'}
+            awake={!soundPromptOpen}
             idleOutline={idleOutline}
             onGobletClick={onGobletClick}
             onInteract={onArrivalInteract}
@@ -503,35 +593,30 @@ export const App = () => {
                   : { transformPerspective: 1200 }
               }
             >
-              {isDesktop ? (
-                <div className="paper-shadow h-full rotate-[-0.55deg]">
-                  <ApplicationSheet
-                    isDesktop
-                    onRequestFold={onRequestFold}
-                    onRequestPractice={onRequestPractice}
-                  />
-                </div>
-              ) : (
-                <ApplicationSheet
-                  isDesktop={false}
-                  onRequestFold={onRequestFold}
-                  onRequestPractice={onRequestPractice}
-                />
-              )}
+              <LazyStage
+                loader={loadApplicationSheet}
+                props={{ isDesktop, onRequestFold, onRequestPractice }}
+                onBack={() => gobletStore.getState().setStage('arrival')}
+                {...(isDesktop ? { wrap: wrapDesktopSheet } : {})}
+              />
             </motion.div>
           ) : null}
         </AnimatePresence>
 
         {stage === 'folding' ? (
-          <FoldTransition
-            originRect={foldOriginRef.current}
-            width={width}
-            height={height}
-            isDesktop={isDesktop}
-            draft={draft}
-            practice={practice}
-            onComplete={onFoldComplete}
-            onCancel={onFoldCancel}
+          <LazyStage
+            loader={loadFoldTransition}
+            props={{
+              originRect: foldOriginRef.current,
+              width,
+              height,
+              isDesktop,
+              draft,
+              practice,
+              onComplete: onFoldComplete,
+              onCancel: onFoldCancel,
+            }}
+            onBack={onFoldCancel}
           />
         ) : null}
 
@@ -552,15 +637,19 @@ export const App = () => {
                     }
               }
             >
-              <ThrowStage
-                layout={layout}
-                width={width}
-                height={height}
-                isDesktop={isDesktop}
-                staticRenderer={renderer === 'fallback'}
-                reducedMotion={reducedMotion}
-                engineRef={engineRef}
-                onIgnite={onIgnite}
+              <LazyStage
+                loader={loadThrowStage}
+                props={{
+                  layout,
+                  width,
+                  height,
+                  isDesktop,
+                  staticRenderer: renderer !== 'webgl',
+                  reducedMotion,
+                  engineRef,
+                  onIgnite,
+                }}
+                {...(stage === 'throw' ? { onBack: () => gobletStore.getState().unfold() } : {})}
               />
             </motion.div>
           ) : null}
@@ -620,7 +709,7 @@ export const App = () => {
         </AnimatePresence>
       </div>
 
-      <TurnstileHost />
+      {deferredReady ? <TurnstileHost /> : null}
       <SoundPrompt open={soundPromptOpen} reducedMotion={reducedMotion} onChoose={onChooseSound} />
       <HumanCheckOverlay open={humanCheckOpen} reducedMotion={reducedMotion} />
     </div>

@@ -460,3 +460,11 @@ export const SUBMIT_ERRORS: Readonly<Record<SubmitErrorKind, SubmitErrorCopy>> =
 };
 
 export const THROW_AGAIN = 'Throw again';
+
+export const STAGE_LOAD_ERROR = {
+  heading: 'Could not open this step',
+  body: 'A connection drop or recent update interrupted loading. Your application is still here.',
+  retry: 'Try again',
+  reload: 'Reload page',
+  back: 'Go back',
+} as const;

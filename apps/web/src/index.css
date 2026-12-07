@@ -60,8 +60,8 @@
 :root {
   color-scheme: dark;
   --rim-x: 50vw;
-  --rim-y: 40vh;
-  --s: 0.84;
+  --rim-y: 37dvh;
+  --s: 0.7;
 }
 
 html,
@@ -131,7 +131,19 @@ a {
   height: 100%;
   display: block;
   pointer-events: none;
-  transition: opacity 700ms ease;
+  transition: opacity 550ms cubic-bezier(0.22, 0.7, 0.2, 1);
+}
+
+/* A layer of the hall taking over (the vignette at first render, the 2D poster when it replaces the
+   3D hall): it rises out of the dark rather than snapping in. */
+.hall-fade-in {
+  animation: hall-fade-in 600ms cubic-bezier(0.22, 0.7, 0.2, 1) both;
+}
+
+@keyframes hall-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .lockup-title {
@@ -1281,6 +1293,7 @@ a {
   .fallback-ember,
   .fallback-age-line,
   .fallback-cup-pulse,
+  .hall-fade-in,
   .toss-callout,
   .toss-callout[data-severity="brutal"],
   .practice-hud,
