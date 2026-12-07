@@ -211,17 +211,13 @@ const buildCupOutlineGeometry = (): LatheGeometry => {
   const profile: Vector2[] = [];
   const fades: number[] = [];
 
-  // Tuck slightly under the foot, fading smoothly to zero at the flat pedestal contact.
-  profile.push(new Vector2(0.76, RIM_Y - 358 * UNIT));
-  fades.push(0);
-  profile.push(new Vector2(0.91, RIM_Y - 358 * UNIT));
-  fades.push(0.55);
-
   for (let i = DENSE.length - 1; i >= 0; i -= 1) {
     const point = DENSE[i];
     if (point !== undefined) {
-      profile.push(new Vector2(point[1] * UNIT, RIM_Y - point[0] * UNIT));
-      fades.push(1);
+      const depth = point[0];
+      profile.push(new Vector2(point[1] * UNIT, RIM_Y - depth * UNIT));
+      // Taper cleanly to zero where the foot meets the stone pedestal so extrusion never flares downward.
+      fades.push(depth <= 340 ? 1 : Math.max(0, (358 - depth) / 18));
     }
   }
   // Roll smoothly over the outer rim lip and taper off right before the inner mouth cavity.
@@ -250,7 +246,7 @@ const buildCupOutlineGeometry = (): LatheGeometry => {
   return geometry;
 };
 
-/** Slightly generous invisible hit proxy wrapping the carved cup + mouth opening. */
+/** Slightly generous invisible hit proxy wrapping the carved cup, its mouth and the flame body. */
 const buildCupHitGeometry = (): LatheGeometry => {
   const points: Vector2[] = [
     new Vector2(0.01, RIM_Y - 3.62),
@@ -261,7 +257,11 @@ const buildCupHitGeometry = (): LatheGeometry => {
     new Vector2(1.06, RIM_Y - 1.25),
     new Vector2(1.16, RIM_Y - 0.15),
     new Vector2(1.16, RIM_Y + 0.35),
-    new Vector2(0.01, RIM_Y + 0.35),
+    // Tapers up the dense body of the idle flame, so tapping the blue fire counts too.
+    new Vector2(1.06, RIM_Y + 0.35),
+    new Vector2(0.62, RIM_Y + 1.15),
+    new Vector2(0.28, RIM_Y + 1.65),
+    new Vector2(0.01, RIM_Y + 1.8),
   ];
   return new LatheGeometry(points, 28);
 };
@@ -391,17 +391,25 @@ const CUP_OUTLINE_VERTEX = /* glsl */ `
 attribute float aTipFade;
 uniform float uThickness;
 uniform float uOutline;
+uniform float uGrowBase;
+uniform float uGrowSlope;
 varying float vHeight;
 varying float vFade;
+varying vec3 vNormalWorld;
+varying vec3 vViewDir;
 void main() {
   vec4 worldPos = modelMatrix * vec4(position, 1.0);
   float dist = length(cameraPosition - worldPos.xyz);
   float distScale = clamp(dist / 16.5, 0.52, 1.55);
-  float grow = uThickness * distScale * (0.62 + 0.38 * clamp(uOutline, 0.0, 1.38)) * aTipFade;
+  float level = clamp(uOutline, 0.0, 1.66);
+  float grow = uThickness * distScale * (uGrowBase + uGrowSlope * level) * aTipFade;
   vec3 extruded = position + normalize(normal) * grow;
+  vec4 extrudedWorld = modelMatrix * vec4(extruded, 1.0);
+  vNormalWorld = normalize(mat3(modelMatrix) * normal);
+  vViewDir = normalize(cameraPosition - extrudedWorld.xyz);
   vHeight = clamp((position.y - 2.24) / 3.58, 0.0, 1.0);
   vFade = aTipFade;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(extruded, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * extrudedWorld;
 }
 `;
 
@@ -409,16 +417,25 @@ const CUP_OUTLINE_FRAGMENT = /* glsl */ `
 precision highp float;
 uniform float uOutline;
 uniform float uOpacity;
+uniform float uPower;
+uniform float uFeather;
 uniform float uTime;
 varying float vHeight;
 varying float vFade;
+varying vec3 vNormalWorld;
+varying vec3 vViewDir;
 void main() {
-  vec3 gilt = vec3(1.52, 1.1, 0.44);
-  vec3 flameTint = vec3(0.58, 1.12, 1.82);
-  float shimmer = 0.9 + 0.16 * sin(vHeight * 8.5 - uTime * 2.6);
-  vec3 colour = mix(gilt, flameTint, smoothstep(0.54, 1.0, vHeight) * 0.58) * shimmer;
-  float boost = 0.82 + 0.28 * max(uOutline - 1.0, 0.0);
-  float alpha = clamp(uOutline * uOpacity * vFade, 0.0, 1.0);
+  // Keep strong chromatic separation so HDR bloom stays rich gilt-to-sapphire instead of clipping white.
+  vec3 gilt = vec3(1.48, 0.86, 0.18);
+  vec3 flameTint = vec3(0.24, 0.84, 1.88);
+  float shimmer = 0.9 + 0.14 * sin(vHeight * 9.0 - uTime * 3.0);
+  vec3 colour = mix(gilt, flameTint, smoothstep(0.55, 1.0, vHeight) * 0.62) * shimmer;
+  float level = clamp(uOutline, 0.0, 1.66);
+  float energy = pow(level, uPower);
+  float ndotv = clamp(abs(dot(normalize(vNormalWorld), normalize(vViewDir))), 0.0, 1.0);
+  float edge = mix(1.0, smoothstep(0.03, 0.46, ndotv), uFeather);
+  float boost = 0.48 + 0.54 * energy;
+  float alpha = clamp(energy * uOpacity * vFade * edge, 0.0, 1.0);
   if (alpha <= 0.002) {
     discard;
   }
@@ -451,11 +468,14 @@ void main() {
   float ndotv = clamp(abs(dot(normalize(vNormalWorld), normalize(vViewDir))), 0.0, 1.0);
   float rim = pow(1.0 - ndotv, 2.5);
   float shimmer = 0.92 + 0.14 * sin(vHeight * 8.5 - uTime * 2.6);
-  vec3 gilt = vec3(1.38, 0.98, 0.4);
-  vec3 flameTint = vec3(0.52, 1.02, 1.65);
-  vec3 colour = mix(gilt, flameTint, smoothstep(0.52, 1.0, vHeight) * 0.58) * shimmer;
-  float alpha = clamp(rim * uOutline * 0.58, 0.0, 1.0);
-  gl_FragColor = vec4(colour * alpha, alpha);
+  vec3 gilt = vec3(1.36, 0.78, 0.16);
+  vec3 flameTint = vec3(0.22, 0.78, 1.72);
+  vec3 colour = mix(gilt, flameTint, smoothstep(0.55, 1.0, vHeight) * 0.62) * shimmer;
+  float level = clamp(uOutline, 0.0, 1.66);
+  float energy = pow(level, 1.25);
+  float boost = 0.5 + 0.45 * level;
+  float alpha = clamp(rim * energy * 0.42, 0.0, 1.0);
+  gl_FragColor = vec4(colour * boost * alpha, alpha);
 }
 `;
 
@@ -463,7 +483,7 @@ export type Goblet = {
   readonly group: Group;
   /** Invisible, generous raycast target wrapping the cup and its mouth. */
   readonly hitProxy: Mesh;
-  /** `outline` is the eased `0..1` hover / idle silhouette glow. */
+  /** `outline` is the eased hover / idle silhouette glow, `0..1.66` (above `1` blooms). */
   readonly update: (frame: Frame, outline: number) => void;
 };
 
@@ -573,8 +593,12 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
         fragmentShader: CUP_OUTLINE_FRAGMENT,
         uniforms: {
           uOutline: outlineUniform,
-          uThickness: { value: 0.044 },
-          uOpacity: { value: 0.96 },
+          uThickness: { value: 0.028 },
+          uOpacity: { value: 0.86 },
+          uPower: { value: 1.0 },
+          uFeather: { value: 0.0 },
+          uGrowBase: { value: 0.56 },
+          uGrowSlope: { value: 0.36 },
           uTime: outlineTimeUniform,
         },
         side: BackSide,
@@ -592,8 +616,12 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
         fragmentShader: CUP_OUTLINE_FRAGMENT,
         uniforms: {
           uOutline: outlineUniform,
-          uThickness: { value: 0.12 },
-          uOpacity: { value: 0.44 },
+          uThickness: { value: 0.105 },
+          uOpacity: { value: 0.46 },
+          uPower: { value: 1.6 },
+          uFeather: { value: 1.0 },
+          uGrowBase: { value: 0.46 },
+          uGrowSlope: { value: 0.44 },
           uTime: outlineTimeUniform,
         },
         side: BackSide,
@@ -728,7 +756,7 @@ export const createGoblet = ({ track, textures }: BuildContext): Goblet => {
       runeUniforms.uBurn.value = frame.burn;
       runeUniforms.uAwake.value = frame.awake;
       runeUniforms.uLevel.value =
-        (2.8 + frame.burn * 1.6 + frame.ignite * 2.4 + outline * 1.4) *
+        (2.6 + frame.burn * 1.6 + frame.ignite * 2.4 + outline * 1.6) *
         (0.55 + 0.45 * frame.flicker);
     },
   };

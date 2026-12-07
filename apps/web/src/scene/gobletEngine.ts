@@ -185,7 +185,6 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   let currentFov = mode === 'aiming' ? AIMING_FOV : BASE_FOV;
   let idleOutline = mode === 'arrival';
   let hovered = false;
-  let outlineLevel = mode === 'arrival' ? 0.96 : 0;
   let interacted = false;
 
   // Pointer tracking for orbit drag, 2-finger pinch zoom, and click-vs-drag.
@@ -210,6 +209,9 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
   // hall waits for `wake()` (`wokenAt` is in seconds on the engine's clock).
   let awake = mode === 'arrival' ? 0 : 1;
   let wokenAt = options.dormant ? undefined : 0;
+  // The outline holds a low rim while the hall sleeps, and pulses from `pulseEpoch` once awake.
+  let outlineLevel = mode === 'arrival' ? 0.38 : 0;
+  let pulseEpoch: number | undefined;
   let nextIdleFlare = awake >= 1 ? IDLE_FLARE_MIN_GAP_S : Number.POSITIVE_INFINITY;
   let nextBurningPulse = 0;
   let frame = 0;
@@ -706,17 +708,33 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
         time + IDLE_FLARE_MIN_GAP_S + Math.random() * (IDLE_FLARE_MAX_GAP_S - IDLE_FLARE_MIN_GAP_S);
     }
 
-    // Cup-only silhouette outline glow in `arrival`: always softly breathing (`0.82..1.10`) so
-    // the Goblet reads immediately as clickable on both desktop and mobile, surging brightly on hover.
+    // Cup-only silhouette outline glow in `arrival`: a rhythmic asymmetric pulse (brisk swell, slow
+    // decay, C¹-smooth) so the Goblet reads immediately as clickable, surging brightly on hover.
+    // While the hall sleeps it only holds a calm low rim.
+    if (mode === 'arrival' && awake >= 1) {
+      pulseEpoch ??= time;
+    }
     let outlineGoal = 0;
     if (mode === 'arrival') {
       if (hovered) {
-        outlineGoal = 1.38;
+        outlineGoal = 1.54 + 0.12 * Math.sin(time * 5.0);
       } else if (idleOutline) {
-        outlineGoal = 0.96 + 0.14 * Math.sin(time * 2.2);
+        if (awake < 1) {
+          outlineGoal = 0.38 + 0.2 * awake;
+        } else {
+          const period = 2.1;
+          const riseFrac = 0.24; // ~0.50s brisk luminous swell, ~1.60s slow glowing decay
+          const elapsed = Math.max(0, time - (pulseEpoch ?? time));
+          const phase = (elapsed % period) / period;
+          const pulse =
+            phase < riseFrac
+              ? 0.5 - 0.5 * Math.cos((phase / riseFrac) * Math.PI)
+              : (0.5 + 0.5 * Math.cos(((phase - riseFrac) / (1 - riseFrac)) * Math.PI)) ** 1.5;
+          outlineGoal = 0.58 + 0.84 * pulse; // always-visible gold floor -> blooming HDR crest
+        }
       }
     }
-    outlineLevel = approach(outlineLevel, outlineGoal, outlineGoal > outlineLevel ? 9.5 : 7.5, dt);
+    outlineLevel = approach(outlineLevel, outlineGoal, outlineGoal > outlineLevel ? 11 : 8.5, dt);
 
     applyCamera(current, time);
     pointScale.value = (height * pixelRatio) / (2 * Math.tan(MathUtils.degToRad(currentFov / 2)));
@@ -733,7 +751,12 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       ignite,
       awake,
       flicker,
-      attention: outlineLevel,
+      // Derived continuously from eased `outlineLevel` so the flame neither pumps nor snaps on exit.
+      attention: MathUtils.clamp(
+        0.25 * Math.min(1, outlineLevel / 0.58) + Math.max(0, outlineLevel - 0.58) * 0.35,
+        0,
+        0.65,
+      ),
       embers,
       candlelight: 1 - Math.min(1, burn * 0.9 + ignite * 0.45) * 0.8,
       camera,
@@ -833,6 +856,8 @@ export const createGobletEngine: CreateGobletEngine = (canvas, options) => {
       if (mode === 'arrival' && next !== 'arrival') {
         clearOrbitPointers();
         hovered = false;
+        // Re-entering `arrival` starts from the beginning of a swell.
+        pulseEpoch = undefined;
         // Shortest angular path back to front-facing 0.
         orbitAzimuth = wrapAngle(orbitAzimuth);
         orbitAzimuthGoal = 0;

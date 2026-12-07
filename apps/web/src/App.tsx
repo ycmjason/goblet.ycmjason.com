@@ -632,6 +632,11 @@ export const App = () => {
                 onReady={onSheetReady}
                 {...(isDesktop ? { wrap: wrapDesktopSheet } : {})}
               />
+              {!isDesktop && (sheetLoaded || applicationStage.getCached() !== undefined) ? (
+                <div className="flex justify-center pt-3 pb-[max(16px,env(safe-area-inset-bottom))]">
+                  <UtilityLinks className="justify-center text-[10px]" />
+                </div>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>

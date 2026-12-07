@@ -195,6 +195,14 @@ const getAudioContextConstructor = (): AudioContextConstructor | undefined =>
     ? window.AudioContext
     : undefined;
 
+/** iPhone, iPad or iPod, including iPadOS in desktop mode (which reports itself as a Mac). */
+export const isIosDevice = (
+  userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  platform = typeof navigator !== 'undefined' ? navigator.platform : '',
+  maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+): boolean =>
+  /iPhone|iPad|iPod/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
+
 type AudioSessionLike = {
   type: 'auto' | 'playback' | 'transient' | 'transient-solo' | 'ambient' | 'play-and-record';
 };

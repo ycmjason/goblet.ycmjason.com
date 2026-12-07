@@ -50,9 +50,21 @@ describe('sponsors catalog', () => {
     const desktop = new URL(
       resolveSponsorHref(aceIt, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/537.36'),
     );
-    expect(desktop.origin + desktop.pathname).toBe('https://fishball.app/');
-    expect(desktop.hash).toBe('#apps');
+    expect(desktop.origin + desktop.pathname).toBe('https://liuk.fsh.ba/');
     expect(desktop.searchParams.get('utm_source')).toBe(SPONSOR_SOURCE_GOBLET);
+
+    const taskShuffle = SPONSOR_LIST.find(entry => entry.id === 'taskshuffle');
+    expect(taskShuffle).toBeDefined();
+    if (taskShuffle !== undefined) {
+      const taskDesktop = new URL(
+        resolveSponsorHref(
+          taskShuffle,
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0) AppleWebKit/537.36',
+        ),
+      );
+      expect(taskDesktop.origin + taskDesktop.pathname).toBe('https://taskshuffle.fsh.ba/');
+      expect(taskDesktop.searchParams.get('utm_source')).toBe(SPONSOR_SOURCE_GOBLET);
+    }
   });
 
   it('keeps single-destination web sponsors consistent across platforms', () => {

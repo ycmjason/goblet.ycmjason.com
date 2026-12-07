@@ -36,7 +36,7 @@ export type Frame = {
   readonly awake: number;
   /** Shared firelight flicker, roughly `0.78..1.06`. */
   readonly flicker: number;
-  /** Hover or idle-outline attention on the cup, `0..1`. */
+  /** Gently damped cup-outline attention fed to the flame, `0..0.65`. */
   readonly attention: number;
   /** Gold embers drifting after a submission, `0..1`. */
   readonly embers: number;

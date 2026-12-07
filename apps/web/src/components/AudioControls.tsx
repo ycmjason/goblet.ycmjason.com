@@ -108,7 +108,7 @@ const MutedOverlay = ({ muted }: { readonly muted: boolean }) => (
 
 /**
  * Independent BGM and fire SFX mute toggles shown on the arrival stage (before the form opens):
- * top-right row on desktop, bottom-right vertical stack above utility links on mobile.
+ * top-right row on desktop, bottom-right vertical stack on mobile.
  */
 export const AudioControls = ({
   bgmMuted,
@@ -149,7 +149,7 @@ export const AudioControls = ({
   const hiddenOffset = isDesktop ? { opacity: 0, y: -14 } : { opacity: 0, x: 16 };
   const layoutClass = isDesktop
     ? 'fixed top-[calc(var(--sponsor-bar-h)+max(16px,2vh))] right-12 z-20 flex flex-row items-center gap-2.5'
-    : 'fixed right-4 bottom-[max(64px,calc(env(safe-area-inset-bottom)+58px))] z-20 flex flex-col items-center gap-2.5';
+    : 'fixed right-4 bottom-[max(20px,calc(env(safe-area-inset-bottom)+16px))] z-20 flex flex-col items-center gap-2.5';
 
   return (
     <motion.div

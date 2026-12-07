@@ -491,6 +491,19 @@ a {
   text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
 }
 
+.sound-prompt-ios-hint {
+  width: 100%;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgb(208 173 102 / 0.18);
+  font-style: italic;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: rgb(216 206 188 / 0.84);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
+  text-wrap: balance;
+}
+
 .sound-btn {
   display: inline-flex;
   align-items: center;
@@ -1347,15 +1360,29 @@ a {
 @keyframes cup-outline-breathe {
   0%,
   100% {
-    opacity: 0.72;
+    opacity: 0.55;
   }
-  50% {
+  24% {
+    opacity: 1;
+  }
+}
+
+@keyframes cup-halo-pulse {
+  0%,
+  100% {
+    opacity: 0.26;
+  }
+  24% {
     opacity: 1;
   }
 }
 
 .fallback-cup-pulse {
-  animation: cup-outline-breathe 2.6s ease-in-out infinite;
+  animation: cup-outline-breathe 2.1s ease-in-out infinite;
+}
+
+.fallback-cup-halo-pulse {
+  animation: cup-halo-pulse 2.1s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1363,6 +1390,7 @@ a {
   .fallback-ember,
   .fallback-age-line,
   .fallback-cup-pulse,
+  .fallback-cup-halo-pulse,
   .hall-fade-in,
   .toss-callout,
   .toss-callout[data-severity="brutal"],

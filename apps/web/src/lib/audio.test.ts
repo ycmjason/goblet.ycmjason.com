@@ -5,6 +5,7 @@ import {
   computeLoopBounds,
   createGobletAudio,
   FIRE_PROFILES,
+  isIosDevice,
 } from './audio';
 
 type FakeParam = {
@@ -250,6 +251,31 @@ describe('FIRE_PROFILES', () => {
   });
 });
 
+describe('isIosDevice', () => {
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15';
+  const ipad = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15';
+  const ipod = 'Mozilla/5.0 (iPod touch; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15';
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15';
+  const android = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36';
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
+
+  it('recognises iPhone, iPad and iPod', () => {
+    expect(isIosDevice(iphone, 'iPhone', 5)).toBe(true);
+    expect(isIosDevice(ipad, 'iPad', 5)).toBe(true);
+    expect(isIosDevice(ipod, 'iPod', 5)).toBe(true);
+  });
+
+  it('tells iPadOS in desktop mode apart from a Mac by its touch points', () => {
+    expect(isIosDevice(mac, 'MacIntel', 5)).toBe(true);
+    expect(isIosDevice(mac, 'MacIntel', 0)).toBe(false);
+  });
+
+  it('ignores Android and Windows, touch screens included', () => {
+    expect(isIosDevice(android, 'Linux armv81', 5)).toBe(false);
+    expect(isIosDevice(windows, 'Win32', 10)).toBe(false);
+  });
+});
+
 describe('createGobletAudio', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -267,6 +293,22 @@ describe('createGobletAudio', () => {
     expect(env.getCtorCalls()).toBe(0);
     expect(env.fetchMock).not.toHaveBeenCalled();
     audio.dispose();
+  });
+
+  it('sets the iOS audio session to playback when unmuted, and ambient on mute and dispose', () => {
+    installFakeAudioEnv();
+    const audioSession = { type: 'auto' };
+    vi.stubGlobal('navigator', { audioSession });
+    const audio = createGobletAudio('/assets/bgm.mp3');
+
+    audio.setMuted(true, false);
+    expect(audioSession.type).toBe('playback');
+    audio.setMuted(true, true);
+    expect(audioSession.type).toBe('ambient');
+    audio.setMuted(false, true);
+    expect(audioSession.type).toBe('playback');
+    audio.dispose();
+    expect(audioSession.type).toBe('ambient');
   });
 
   it('generates seamless brown-noise loop boundaries without a step jump', () => {

@@ -1,15 +1,18 @@
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AUDIO } from '../copy';
+import { isIosDevice } from '../lib/audio';
 
 const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
 const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
 
 const SoundPromptDialog = ({
   reducedMotion,
+  showIosSilentHint,
   onChoose,
 }: {
   readonly reducedMotion: boolean;
+  readonly showIosSilentHint: boolean;
   readonly onChoose: (enabled: boolean) => void;
 }) => {
   const isPresent = useIsPresent();
@@ -50,10 +53,12 @@ const SoundPromptDialog = ({
 
   return (
     <motion.div
-      className={`fixed inset-x-0 top-[var(--sponsor-bar-h)] bottom-0 z-30 flex items-end justify-center overscroll-contain bg-[radial-gradient(circle_at_50%_40%,rgb(4_5_9/0.08),rgb(4_5_9/0.46)_84%)] px-5 pb-[max(78px,11vh)] min-[900px]:pb-[max(84px,11.5vh)] ${isPresent ? '' : 'pointer-events-none'}`}
+      className={`fixed inset-x-0 top-[var(--sponsor-bar-h)] bottom-0 z-30 flex items-end justify-center overflow-y-auto overscroll-contain bg-[radial-gradient(circle_at_50%_40%,rgb(4_5_9/0.08),rgb(4_5_9/0.46)_84%)] px-5 pt-3 pb-[max(20px,min(8vh,78px),calc(env(safe-area-inset-bottom)+14px))] min-[900px]:pb-[max(24px,min(11.5vh,84px))] ${isPresent ? '' : 'pointer-events-none'}`}
       role="dialog"
       aria-labelledby="sound-prompt-heading"
-      aria-describedby="sound-prompt-note"
+      aria-describedby={
+        showIosSilentHint ? 'sound-prompt-note sound-prompt-ios-hint' : 'sound-prompt-note'
+      }
       inert={!isPresent}
       initial={reducedMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1, transition: { duration: reducedMotion ? 0 : 0.32, ease: ENTER_EASE } }}
@@ -64,7 +69,7 @@ const SoundPromptDialog = ({
       }
     >
       <motion.div
-        className="sound-prompt-card w-full max-w-[316px]"
+        className="sound-prompt-card max-h-full w-full max-w-[316px] overflow-y-auto"
         initial={reducedMotion ? false : { opacity: 0, y: 20, scale: 0.96 }}
         animate={{
           opacity: 1,
@@ -113,6 +118,12 @@ const SoundPromptDialog = ({
             {AUDIO.promptNo}
           </button>
         </div>
+
+        {showIosSilentHint ? (
+          <p id="sound-prompt-ios-hint" className="sound-prompt-ios-hint m-0">
+            {AUDIO.promptIosSilentHint}
+          </p>
+        ) : null}
       </motion.div>
     </motion.div>
   );
@@ -126,15 +137,26 @@ const SoundPromptDialog = ({
 export const SoundPrompt = ({
   open,
   reducedMotion = false,
+  showIosSilentHint,
   onChoose,
 }: {
   readonly open: boolean;
   readonly reducedMotion?: boolean;
+  /** Defaults to whether this is an iPhone, iPad or iPod. */
+  readonly showIosSilentHint?: boolean;
   readonly onChoose: (enabled: boolean) => void;
-}) => (
-  <AnimatePresence>
-    {open ? (
-      <SoundPromptDialog key="sound-prompt" reducedMotion={reducedMotion} onChoose={onChoose} />
-    ) : null}
-  </AnimatePresence>
-);
+}) => {
+  const [onIos] = useState(() => isIosDevice());
+  return (
+    <AnimatePresence>
+      {open ? (
+        <SoundPromptDialog
+          key="sound-prompt"
+          reducedMotion={reducedMotion}
+          showIosSilentHint={showIosSilentHint ?? onIos}
+          onChoose={onChoose}
+        />
+      ) : null}
+    </AnimatePresence>
+  );
+};

@@ -578,7 +578,7 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold, onRequestPractice }
     );
   }
   return (
-    <div className="relative z-10 min-h-dvh pb-6">
+    <div className="relative z-10 min-h-dvh pb-2">
       <div className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-[rgb(200_165_90/0.16)] bg-[rgba(8,9,13,0.9)] px-5 py-1.5 backdrop-blur-md">
         <p className="lockup-title m-0 whitespace-nowrap text-[19px] min-[400px]:text-[21px]">
           {HALL.title}

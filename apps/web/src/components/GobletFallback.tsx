@@ -249,10 +249,13 @@ export const GobletFallback = memo(
     onGobletClick,
   }: Props) => {
     const [hovered, setHovered] = useState(false);
-    const hitRef = useRef<SVGPathElement>(null);
+    const hitRef = useRef<SVGGElement>(null);
     const { rimX, rimY, scale } = layout;
     const canClick = interactive && onGobletClick !== undefined;
     const showCupOutline = canClick && (hovered || idleOutline);
+    // While asleep, hold the pulse's resting opacities (0.55 / 0.26) so waking swells immediately.
+    const pulseOutline = showCupOutline && idleOutline && !hovered && animate && !asleep;
+    const sleepDim = asleep && animate && !hovered;
 
     useEffect(() => {
       const target = hitRef.current;
@@ -448,11 +451,6 @@ export const GobletFallback = memo(
 
           {/* Cup-only luminous silhouette outline in arrival (matches 3D hover/idle glow) */}
           <g
-            className={
-              showCupOutline && idleOutline && !hovered && animate
-                ? 'fallback-cup-pulse'
-                : undefined
-            }
             style={{
               opacity: showCupOutline ? 1 : 0,
               transition: animate ? 'opacity 220ms ease' : 'none',
@@ -460,6 +458,8 @@ export const GobletFallback = memo(
             }}
           >
             <path
+              className={pulseOutline ? 'fallback-cup-halo-pulse' : undefined}
+              style={sleepDim ? { opacity: 0.26 } : undefined}
               d={silhouette}
               fill="none"
               stroke="url(#fb-cup-outline)"
@@ -469,6 +469,8 @@ export const GobletFallback = memo(
               filter="url(#fb-outline-glow)"
             />
             <path
+              className={pulseOutline ? 'fallback-cup-pulse' : undefined}
+              style={sleepDim ? { opacity: 0.55 } : undefined}
               d={silhouette}
               fill="none"
               stroke="url(#fb-cup-outline)"
@@ -570,15 +572,12 @@ export const GobletFallback = memo(
             strokeOpacity="0.75"
             strokeWidth="1.6"
           />
+          {/* Invisible hit area: the cup, and the body of the flame above it. */}
           {canClick ? (
-            <path
-              ref={hitRef}
-              d={silhouette}
-              fill="transparent"
-              stroke="transparent"
-              strokeWidth="22"
-              style={{ pointerEvents: 'auto', cursor: 'pointer' }}
-            />
+            <g ref={hitRef} style={{ pointerEvents: 'auto', cursor: 'pointer' }}>
+              <path d={silhouette} fill="transparent" stroke="transparent" strokeWidth="22" />
+              <path d="M -88 0 Q -66 -95 0 -168 Q 66 -95 88 0 Z" fill="transparent" />
+            </g>
           ) : null}
         </svg>
       </div>

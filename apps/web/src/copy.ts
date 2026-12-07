@@ -122,6 +122,7 @@ export const SPONSORS = {
 export const AUDIO = {
   promptHeading: 'Sound on?',
   promptNote: 'A cappella music and fire ambience',
+  promptIosSilentHint: 'If you hear no sound, turn the volume up and Silent Mode off.',
   promptYes: 'Yes',
   promptNo: 'No',
   controlsGroup: 'Sound controls',
