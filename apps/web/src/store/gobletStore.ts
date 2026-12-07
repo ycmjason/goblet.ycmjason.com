@@ -88,6 +88,16 @@ export const blankDraft = (): Draft => ({
 
 export const initialStageFor = (_viewportWidth?: number): Stage => 'arrival';
 
+/** Practice throws (hits + misses) after which the application CTA gently escalates even without a hit. */
+export const PRACTICE_NUDGE_THROW_THRESHOLD = 5;
+
+/**
+ * Whether practice mode should escalate the bottom application control into a pulsing gilt nudge:
+ * once the thrower has landed a shot or thrown at least `PRACTICE_NUDGE_THROW_THRESHOLD` times.
+ */
+export const shouldNudgePracticeApplication = (practiceHits: number, missCount: number): boolean =>
+  practiceHits >= 1 || practiceHits + missCount >= PRACTICE_NUDGE_THROW_THRESHOLD;
+
 const viewportWidth = (): number | undefined =>
   typeof window === 'undefined' ? undefined : window.innerWidth;
 

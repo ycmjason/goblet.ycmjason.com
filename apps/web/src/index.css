@@ -259,6 +259,116 @@ a {
   border-bottom-color: rgb(200 165 90 / 0.8);
 }
 
+/* framed gilt primary action on the dark hall (practice -> application) */
+.hall-cta {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 10px 15px 10px 17px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #e4c788;
+  background: linear-gradient(180deg, rgb(28 24 16 / 0.78), rgb(13 12 10 / 0.84));
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow:
+    inset 0 0 0 1px rgb(210 176 108 / 0.62),
+    inset 0 0 0 3px rgb(8 10 15 / 0.5),
+    inset 0 0 0 4px rgb(210 176 108 / 0.2),
+    0 8px 20px rgb(0 0 0 / 0.45);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.9);
+  transition:
+    background 220ms ease,
+    box-shadow 260ms ease,
+    color 220ms ease,
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.hall-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    inset 0 0 0 1px rgb(247 216 142 / 0.95),
+    0 0 22px rgb(232 188 94 / 0.34),
+    0 0 40px rgb(214 168 74 / 0.16);
+  transition: opacity 260ms ease;
+}
+
+.hall-cta-arrow {
+  flex: none;
+  opacity: 0.85;
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.hall-cta:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hall-cta[data-nudge="true"] {
+  color: #f4dca6;
+  background: linear-gradient(180deg, rgb(42 34 19 / 0.86), rgb(20 17 12 / 0.9));
+  box-shadow:
+    inset 0 0 0 1px rgb(232 198 122 / 0.88),
+    inset 0 0 0 3px rgb(8 10 15 / 0.46),
+    inset 0 0 0 4px rgb(232 198 122 / 0.34),
+    0 0 18px rgb(214 176 96 / 0.2),
+    0 10px 24px rgb(0 0 0 / 0.52);
+}
+
+.hall-cta[data-nudge="true"]::after {
+  opacity: 0.55;
+}
+
+.hall-cta:hover:not(:disabled) {
+  color: #f7e2b2;
+  background: linear-gradient(180deg, rgb(48 39 22 / 0.9), rgb(24 20 13 / 0.92));
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px rgb(240 208 134 / 0.95),
+    inset 0 0 0 3px rgb(8 10 15 / 0.46),
+    inset 0 0 0 4px rgb(240 208 134 / 0.4),
+    0 0 22px rgb(224 186 104 / 0.28),
+    0 10px 24px rgb(0 0 0 / 0.54);
+}
+
+.hall-cta:hover:not(:disabled) .hall-cta-arrow {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.hall-cta:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@keyframes hall-cta-pulse {
+  0%,
+  100% {
+    opacity: 0.22;
+  }
+  28% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hall-cta[data-nudge="true"]:not(:disabled)::after {
+    animation: hall-cta-pulse 2.2s ease-in-out infinite;
+  }
+}
+
 .hall-hint {
   font-size: 11px;
   letter-spacing: 0.3em;
@@ -1405,6 +1515,9 @@ a {
   .hall-canvas,
   .hall-ctl,
   .hall-ctl > span,
+  .hall-cta,
+  .hall-cta::after,
+  .hall-cta-arrow,
   .press,
   .practice-hud,
   .whisper a,
@@ -1475,6 +1588,12 @@ a {
   .hall-ctl {
     font-size: 11px;
     letter-spacing: 0.2em;
+  }
+  .hall-cta {
+    gap: 7px;
+    padding: 9px 12px 9px 14px;
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
   }
   .hall-hint {
     letter-spacing: 0.22em;

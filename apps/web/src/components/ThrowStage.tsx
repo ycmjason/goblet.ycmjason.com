@@ -34,7 +34,7 @@ import {
   type Vec2,
   WORLD_RIM_Y,
 } from '../scene/resolveThrow';
-import { gobletStore, useGoblet } from '../store/gobletStore';
+import { gobletStore, shouldNudgePracticeApplication, useGoblet } from '../store/gobletStore';
 import { FoldedPaper } from './FoldedPaper';
 import { UtilityLinks } from './HallChrome';
 
@@ -657,6 +657,7 @@ export const ThrowStage = ({
 
   const busy = phase === 'flying' || phase === 'returning';
   const actionsDisabled = busy || phase === 'dragging';
+  const nudgePractice = practice && shouldNudgePracticeApplication(practiceHits, missCount);
   const staticHint = !practice && !burning && (staticRenderer || reducedMotion);
   const callout = (() => {
     if (burning || error !== undefined) {
@@ -684,7 +685,7 @@ export const ThrowStage = ({
   let actionButtons = null;
   if (!burning) {
     actionButtons = practice ? (
-      <div className="flex items-center justify-center gap-x-6 min-[900px]:gap-x-7">
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 min-[900px]:flex-nowrap min-[900px]:gap-x-5">
         <button
           type="button"
           className="hall-ctl text-[11px] tracking-[0.22em]"
@@ -695,11 +696,28 @@ export const ThrowStage = ({
         </button>
         <button
           type="button"
-          className="hall-ctl gilt text-[11px] tracking-[0.22em]"
+          className="hall-cta"
+          data-practice-cta={isStageActive ? '' : undefined}
+          data-nudge={nudgePractice ? 'true' : 'false'}
           disabled={actionsDisabled}
           onClick={() => gobletStore.getState().exitPractice('form')}
         >
           <span>{PRACTICE.writeApplication}</span>
+          <svg
+            className="hall-cta-arrow"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M2.25 6h7.5M6.75 3l3 3-3 3"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeLinecap="square"
+            />
+          </svg>
         </button>
       </div>
     ) : (

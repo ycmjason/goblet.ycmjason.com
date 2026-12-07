@@ -7,8 +7,10 @@ import {
   DRAFT_STORAGE_KEY,
   initialStageFor,
   isUuid,
+  PRACTICE_NUDGE_THROW_THRESHOLD,
   restoreDraft,
   safeSessionStorage,
+  shouldNudgePracticeApplication,
 } from './gobletStore';
 
 const sampleMiss = (tier: number, variant: 0 | 1 = 0): MissFeedback => {
@@ -154,6 +156,40 @@ describe('gobletStore', () => {
     expect(store.getState().stage).toBe('form');
     expect(store.getState().draft.role).toBe('Potions master');
     expect(store.getState().draft.submissionId).toBe(savedId);
+  });
+
+  it('nudges practice throwers toward the application after a first hit or five throws', () => {
+    expect(PRACTICE_NUDGE_THROW_THRESHOLD).toBe(5);
+    expect(shouldNudgePracticeApplication(0, 0)).toBe(false);
+    expect(shouldNudgePracticeApplication(0, 4)).toBe(false);
+    expect(shouldNudgePracticeApplication(0, 5)).toBe(true);
+    expect(shouldNudgePracticeApplication(1, 0)).toBe(true);
+    expect(shouldNudgePracticeApplication(2, 4)).toBe(true);
+
+    const store = createGobletStore(memoryStorage(), 1440);
+    store.getState().startPractice();
+    for (let i = 0; i < 4; i += 1) {
+      store.getState().recordMiss(sampleMiss(3, (i % 2) as 0 | 1));
+    }
+    expect(
+      shouldNudgePracticeApplication(store.getState().practiceHits, store.getState().missCount),
+    ).toBe(false);
+
+    store.getState().recordMiss(sampleMiss(4, 0));
+    expect(
+      shouldNudgePracticeApplication(store.getState().practiceHits, store.getState().missCount),
+    ).toBe(true);
+
+    store.getState().exitPractice('form');
+    store.getState().startPractice();
+    expect(
+      shouldNudgePracticeApplication(store.getState().practiceHits, store.getState().missCount),
+    ).toBe(false);
+
+    store.getState().recordPracticeHit('Clean drop. Nothing sent.');
+    expect(
+      shouldNudgePracticeApplication(store.getState().practiceHits, store.getState().missCount),
+    ).toBe(true);
   });
 
   it('keeps the draft when a submission fails', () => {
