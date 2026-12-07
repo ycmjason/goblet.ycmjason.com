@@ -26,6 +26,70 @@ type Props = {
  */
 const LOAD_TIMEOUT_MS = 10_000;
 
+type VisibleWatchdog = {
+  readonly isSettled: () => boolean;
+  readonly cancel: () => void;
+};
+
+/**
+ * Counts down `timeoutMs` while the tab is visible, calling `onTimeout` once unless `cancel()`
+ * settles it first.
+ */
+const startVisibleWatchdog = (timeoutMs: number, onTimeout: () => void): VisibleWatchdog => {
+  let settled = false;
+  let remainingMs = timeoutMs;
+  let timerStartedAt: number | undefined;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const pauseTimer = () => {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+      timeoutId = undefined;
+    }
+    if (timerStartedAt !== undefined) {
+      remainingMs = Math.max(0, remainingMs - (performance.now() - timerStartedAt));
+      timerStartedAt = undefined;
+    }
+  };
+
+  const onVisibility = () => {
+    if (document.hidden) {
+      pauseTimer();
+    } else {
+      startTimer();
+    }
+  };
+
+  const cancel = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    pauseTimer();
+    document.removeEventListener('visibilitychange', onVisibility);
+  };
+
+  const startTimer = () => {
+    if (settled || document.hidden || timeoutId !== undefined) {
+      return;
+    }
+    timerStartedAt = performance.now();
+    timeoutId = setTimeout(() => {
+      timeoutId = undefined;
+      timerStartedAt = undefined;
+      if (!settled) {
+        cancel();
+        onTimeout();
+      }
+    }, remainingMs);
+  };
+
+  document.addEventListener('visibilitychange', onVisibility);
+  startTimer();
+
+  return { isSettled: () => settled, cancel };
+};
+
 /**
  * Mounts the WebGL Great Hall canvas and imports `../scene/gobletEngine` (preloaded at low priority
  * from the HTML) as soon as it mounts, so `three` lands in its own chunk off the critical path. The
@@ -62,61 +126,16 @@ export const GobletCanvas = ({
 
   useEffect(() => {
     let disposed = false;
-    let settled = false;
-    let remainingMs = LOAD_TIMEOUT_MS;
-    let timerStartedAt: number | undefined;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-    const pauseTimer = () => {
-      if (timeoutId !== undefined) {
-        clearTimeout(timeoutId);
-        timeoutId = undefined;
+    const watchdog = startVisibleWatchdog(LOAD_TIMEOUT_MS, () => {
+      if (!disposed) {
+        latest.current.onUnavailable();
       }
-      if (timerStartedAt !== undefined) {
-        remainingMs = Math.max(0, remainingMs - (performance.now() - timerStartedAt));
-        timerStartedAt = undefined;
-      }
-    };
-
-    const onVisibility = () => {
-      if (document.hidden) {
-        pauseTimer();
-      } else {
-        startTimer();
-      }
-    };
-
-    const settle = () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      pauseTimer();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-
-    const startTimer = () => {
-      if (disposed || settled || document.hidden || timeoutId !== undefined) {
-        return;
-      }
-      timerStartedAt = performance.now();
-      timeoutId = setTimeout(() => {
-        timeoutId = undefined;
-        timerStartedAt = undefined;
-        if (!disposed && !settled) {
-          settle();
-          latest.current.onUnavailable();
-        }
-      }, remainingMs);
-    };
-
-    document.addEventListener('visibilitychange', onVisibility);
-    startTimer();
+    });
 
     import('../scene/gobletEngine').then(
       ({ createGobletEngine }) => {
         const canvas = canvasRef.current;
-        if (disposed || settled || canvas === null) {
+        if (disposed || watchdog.isSettled() || canvas === null) {
           return;
         }
         const current = latest.current;
@@ -129,13 +148,13 @@ export const GobletCanvas = ({
           onGobletClick: () => latest.current.onGobletClick(),
           onInteract: () => latest.current.onInteract(),
           onContextLost: () => {
-            settle();
+            watchdog.cancel();
             if (!disposed) {
               latest.current.onUnavailable();
             }
           },
           onFirstFrame: () => {
-            settle();
+            watchdog.cancel();
             if (!disposed && engine !== undefined) {
               // Wake directly here as well as in the effect so Fast Refresh replacing an already-
               // visible engine does not leave it dormant. `wake()` is idempotent.
@@ -147,7 +166,7 @@ export const GobletCanvas = ({
           },
         });
         if (engine === undefined) {
-          settle();
+          watchdog.cancel();
           latest.current.onUnavailable();
           return;
         }
@@ -155,7 +174,7 @@ export const GobletCanvas = ({
         engineRef.current = engine;
       },
       () => {
-        settle();
+        watchdog.cancel();
         if (!disposed) {
           latest.current.onUnavailable();
         }
@@ -163,7 +182,7 @@ export const GobletCanvas = ({
     );
     return () => {
       disposed = true;
-      settle();
+      watchdog.cancel();
       engineRef.current?.dispose();
       engineRef.current = undefined;
     };
