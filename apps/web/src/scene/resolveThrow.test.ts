@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { MISS_LINES } from '../copy';
+import { DIRECTIONAL_TAGS, MISS_GRILL_TIERS } from '../copy';
 import {
   DEFAULT_LAUNCH_POS,
   extractFlingVelocity,
+  formatMissMetres,
   isThrowGesture,
+  MISS_TIER_MAX_DIST,
   perfectThrow,
-  pickMissLine,
+  pickMissFeedback,
   RIM_ACCEPT_RADIUS,
   RIM_GRAZE_RADIUS,
   resolveThrow,
   sampleTrajectory,
+  severityForTier,
   simulateThrow3D,
   sweetSpotVelocity,
+  tierForMissDistance,
   WORLD_RIM_Y,
 } from './resolveThrow';
 
@@ -32,6 +36,7 @@ describe('resolveThrow (honest 3D ballistic physics)', () => {
     const result = perfectThrow(DEFAULT_LAUNCH_POS);
     expect(result.kind).toBe('hit');
     expect(result.grazed).toBe(false);
+    expect(result.missDistance).toBe(0);
     expect(result.rimPlaneCrossing).toBeDefined();
     expect(
       Math.hypot(result.rimPlaneCrossing?.x ?? 99, result.rimPlaneCrossing?.z ?? 99),
@@ -176,41 +181,101 @@ describe('extractFlingVelocity & fast desktop mouse releases', () => {
   });
 });
 
-describe('pickMissLine', () => {
-  it('never repeats the previous line back to back', () => {
+describe('12-tier miss grill feedback', () => {
+  it('maps distances monotonically across all 12 tiers and severity bands', () => {
+    expect(tierForMissDistance(0)).toBe(1);
+    expect(tierForMissDistance(Number.NaN)).toBe(1);
+    MISS_TIER_MAX_DIST.forEach((bound, index) => {
+      expect(tierForMissDistance(bound)).toBe(index + 1);
+      expect(tierForMissDistance(bound + 0.001)).toBe(index + 2);
+    });
+    expect(tierForMissDistance(99)).toBe(12);
+
+    expect(severityForTier(1)).toBe('close');
+    expect(severityForTier(3)).toBe('close');
+    expect(severityForTier(4)).toBe('mid');
+    expect(severityForTier(6)).toBe('mid');
+    expect(severityForTier(7)).toBe('harsh');
+    expect(severityForTier(9)).toBe('harsh');
+    expect(severityForTier(10)).toBe('brutal');
+    expect(severityForTier(12)).toBe('brutal');
+
+    expect(formatMissMetres(0.01)).toBe('0.1m');
+    expect(formatMissMetres(10)).toBe('3.5m');
+  });
+
+  it('never repeats the previous line back to back, even on identical repeated misses', () => {
+    const identical = resolveThrow({
+      drag: { x: 0, y: -90 },
+      velocity: { x: 0, y: -0.7 },
+      viewportHeight: 900,
+    });
+    let previousKey: string | undefined;
+    for (let missCount = 1; missCount <= 12; missCount += 1) {
+      const picked = pickMissFeedback(missCount, previousKey, identical);
+      expect(picked.key).not.toBe(previousKey);
+      expect(MISS_GRILL_TIERS[picked.tier - 1]?.lines).toContain(picked.line);
+      previousKey = picked.key;
+    }
+
     const random = mulberry32(7);
-    let previous: number | undefined;
+    previousKey = undefined;
     for (let missCount = 1; missCount < 400; missCount += 1) {
       const outcome = resolveThrow({
         drag: { x: (random() - 0.5) * 400, y: -random() * 500 },
         velocity: { x: (random() - 0.5) * 3, y: -random() * 4 },
         viewportHeight: 900,
       });
-      const picked = pickMissLine(missCount, previous, outcome);
-      expect(picked.index).not.toBe(previous);
-      expect(picked.line).toBe(MISS_LINES[picked.index]);
-      previous = picked.index;
+      if (outcome.kind === 'hit') {
+        expect(outcome.missDistance).toBe(0);
+        continue;
+      }
+      expect(outcome.missDistance).toBeGreaterThan(0);
+      const picked = pickMissFeedback(missCount, previousKey, outcome);
+      expect(picked.key).not.toBe(previousKey);
+      previousKey = picked.key;
     }
   });
 
-  it('matches the trajectory where it can', () => {
-    const short = resolveThrow({
-      drag: { x: 0, y: -50 },
-      velocity: { x: 0, y: -0.4 },
-      viewportHeight: 900,
-    });
-    const over = resolveThrow({
-      drag: { x: 0, y: -600 },
-      velocity: { x: 0, y: -4.5 },
-      viewportHeight: 900,
-    });
+  it('grades rim grazes gently and wild shanks or sub-rim nudges harshly', () => {
     const sweet = sweetSpotVelocity(DEFAULT_LAUNCH_POS);
     const graze = simulateThrow3D(DEFAULT_LAUNCH_POS, {
       ...sweet,
       x: (RIM_ACCEPT_RADIUS + RIM_GRAZE_RADIUS) / 2 / 0.82,
     });
-    expect(pickMissLine(1, undefined, short).index).toBe(0);
-    expect(pickMissLine(1, undefined, over).index).toBe(1);
-    expect(pickMissLine(1, undefined, graze).index).toBe(3);
+    const nudge = resolveThrow({
+      drag: { x: 0, y: -20 },
+      velocity: { x: 0, y: -0.25 },
+      viewportHeight: 900,
+    });
+    const wideRight = resolveThrow({
+      drag: { x: 260, y: -220 },
+      velocity: { x: 2.2, y: -1.7 },
+      viewportHeight: 900,
+    });
+    const shank = resolveThrow({
+      drag: { x: 800, y: -800 },
+      velocity: { x: 5.5, y: -5.5 },
+      viewportHeight: 900,
+    });
+    const grazeFeedback = pickMissFeedback(1, undefined, graze);
+    const nudgeFeedback = pickMissFeedback(2, grazeFeedback.key, nudge);
+    const wideFeedback = pickMissFeedback(3, nudgeFeedback.key, wideRight);
+    const shankFeedback = pickMissFeedback(4, wideFeedback.key, shank);
+
+    expect(grazeFeedback.directionTag).toBe(DIRECTIONAL_TAGS.grazed);
+    expect(grazeFeedback.tier).toBeLessThanOrEqual(2);
+    expect(grazeFeedback.severity).toBe('close');
+
+    expect(nudge.rimPlaneCrossing).toBeUndefined();
+    expect(nudgeFeedback.directionTag).toBe(DIRECTIONAL_TAGS['miss-short']);
+    expect(nudgeFeedback.tier).toBeGreaterThanOrEqual(8);
+
+    expect(wideFeedback.directionTag).toBe(DIRECTIONAL_TAGS['miss-right']);
+
+    expect(shankFeedback.directionTag).toBe(DIRECTIONAL_TAGS['miss-far']);
+    expect(shankFeedback.tier).toBe(12);
+    expect(shankFeedback.rank).toBe('Into Hogsmeade');
+    expect(shankFeedback.severity).toBe('brutal');
   });
 });

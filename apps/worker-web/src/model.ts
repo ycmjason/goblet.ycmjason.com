@@ -23,11 +23,12 @@ export interface ApplicationRecord {
   readonly createdAtMs: number;
   readonly applicantEmail: string;
   readonly company: string;
+  readonly senderRole: string;
   readonly role: string;
   readonly roleSafeApplicant: string | null;
   readonly salaryGbp: number;
   readonly arrangement: Arrangement;
-  readonly techStack: string;
+  readonly jobSpecUrl: string;
   readonly pitch: string;
   readonly isRealJob: boolean;
   readonly outcome: ApplicationOutcome;

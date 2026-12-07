@@ -5,10 +5,11 @@ import { type Draft, formatSalaryInput, salaryError, validateDraft } from './val
 const valid: Draft = {
   email: 'head@hogwarts.example',
   company: 'Hogwarts School',
+  senderRole: 'Founder / Co-founder',
   role: 'Head of Defence Against the Dark Arts',
   salaryRaw: '£95,000',
   arrangement: 'remote',
-  techStack: '',
+  jobSpecUrl: '',
   pitch: 'The castle is draughty but the commute is excellent.',
   isRealJob: true,
   submissionId: '6f1c3e1a-1d2b-4f4e-9a1b-2c3d4e5f6a7b',
@@ -17,6 +18,9 @@ const valid: Draft = {
 describe('validateDraft', () => {
   it('accepts a complete application', () => {
     expect(validateDraft(valid)).toEqual({});
+    expect(
+      validateDraft({ ...valid, jobSpecUrl: 'https://hogwarts.example/careers/defence' }),
+    ).toEqual({});
   });
 
   it('flags every blank required field in order', () => {
@@ -24,6 +28,7 @@ describe('validateDraft', () => {
       ...valid,
       email: ' ',
       company: '',
+      senderRole: ' ',
       role: '',
       salaryRaw: '',
       arrangement: '',
@@ -32,17 +37,28 @@ describe('validateDraft', () => {
     expect(Object.keys(errors)).toEqual([
       'email',
       'company',
+      'senderRole',
       'role',
       'salary',
       'arrangement',
       'pitch',
     ]);
     expect(errors.email).toBe(ERRORS.emailEmpty);
+    expect(errors.senderRole).toBe(ERRORS.senderRoleEmpty);
     expect(errors.arrangement).toBe(ERRORS.arrangementEmpty);
   });
 
-  it('never requires the tech stack or the real-job tick', () => {
-    expect(validateDraft({ ...valid, techStack: '', isRealJob: false })).toEqual({});
+  it('never requires the job spec link or the real-job tick', () => {
+    expect(validateDraft({ ...valid, jobSpecUrl: '', isRealJob: false })).toEqual({});
+  });
+
+  it('rejects invalid job spec links when supplied', () => {
+    expect(validateDraft({ ...valid, jobSpecUrl: 'javascript:alert(1)' }).jobSpecUrl).toBe(
+      ERRORS.jobSpecUrlInvalid,
+    );
+    expect(validateDraft({ ...valid, jobSpecUrl: 'hogwarts.example/job' }).jobSpecUrl).toBe(
+      ERRORS.jobSpecUrlInvalid,
+    );
   });
 
   it('rejects malformed email addresses', () => {

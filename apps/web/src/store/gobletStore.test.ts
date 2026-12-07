@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StateStorage } from 'zustand/middleware';
-import { MISS_LINES } from '../copy';
+import { MISS_GRILL_TIERS } from '../copy';
+import type { MissFeedback } from '../scene/resolveThrow';
 import {
   createGobletStore,
   DRAFT_STORAGE_KEY,
@@ -9,6 +10,19 @@ import {
   restoreDraft,
   safeSessionStorage,
 } from './gobletStore';
+
+const sampleMiss = (tier: number, variant: 0 | 1 = 0): MissFeedback => {
+  const entry = MISS_GRILL_TIERS[tier - 1] ?? MISS_GRILL_TIERS[0];
+  return {
+    key: `${entry.tier}-${variant}`,
+    tier: entry.tier,
+    severity: entry.tier <= 3 ? 'close' : 'brutal',
+    rank: entry.rank,
+    directionTag: 'SHORT',
+    distanceLabel: '0.4m',
+    line: entry.lines[variant],
+  };
+};
 
 const memoryStorage = (): StateStorage & { readonly data: Map<string, string> } => {
   const data = new Map<string, string>();
@@ -76,15 +90,16 @@ describe('gobletStore', () => {
   it('tracks unbounded misses without forcing mercy and clears them on success', () => {
     const store = createGobletStore(memoryStorage(), 1440);
     for (let i = 0; i < 10; i += 1) {
-      const index = i % MISS_LINES.length;
-      store.getState().recordMiss({ index, line: MISS_LINES[index] ?? MISS_LINES[0] });
+      store.getState().recordMiss(sampleMiss((i % 12) + 1, (i % 2) as 0 | 1));
     }
     expect(store.getState().missCount).toBe(10);
-    expect(store.getState().lastMissIndex).toBe(3);
+    expect(store.getState().lastMissKey).toBe('10-1');
+    expect(store.getState().lastMiss?.tier).toBe(10);
     expect(store.getState().stage).toBe('arrival');
     store.getState().submitSucceeded('head@hogwarts.example');
     expect(store.getState().stage).toBe('receipt');
     expect(store.getState().missCount).toBe(0);
+    expect(store.getState().lastMiss).toBeUndefined();
     expect(store.getState().receiptEmail).toBe('head@hogwarts.example');
   });
 
@@ -106,10 +121,11 @@ describe('gobletStore', () => {
     expect(store.getState().practiceHits).toBe(2);
     expect(store.getState().practiceStreak).toBe(2);
 
-    store.getState().recordMiss({ index: 0, line: MISS_LINES[0] });
+    store.getState().recordMiss(sampleMiss(2, 0));
     expect(store.getState().practiceHits).toBe(2);
     expect(store.getState().practiceStreak).toBe(0);
     expect(store.getState().lastPracticeLine).toBeUndefined();
+    expect(store.getState().lastMiss?.tier).toBe(2);
 
     const persisted = JSON.parse(storage.data.get(DRAFT_STORAGE_KEY) ?? '{}');
     expect(persisted.state.practice).toBeUndefined();
@@ -119,7 +135,20 @@ describe('gobletStore', () => {
     expect(store.getState().practice).toBe(false);
     expect(store.getState().practiceHits).toBe(0);
 
+    store.getState().beginPracticeFolding();
+    expect(store.getState().practice).toBe(true);
+    expect(store.getState().stage).toBe('folding');
+    expect(store.getState().draft.role).toBe('Potions master');
+    expect(store.getState().draft.submissionId).toBe(savedId);
+
+    store.getState().unfold();
+    expect(store.getState().practice).toBe(false);
+    expect(store.getState().stage).toBe('form');
+
+    store.getState().beginPracticeFolding();
     store.getState().startPractice();
+    expect(store.getState().practice).toBe(true);
+    expect(store.getState().stage).toBe('throw');
     store.getState().exitPractice('form');
     expect(store.getState().practice).toBe(false);
     expect(store.getState().stage).toBe('form');
@@ -219,37 +248,69 @@ describe('gobletStore', () => {
     const saved = {
       email: 'head@hogwarts.example',
       company: 'Hogwarts School',
+      senderRole: 'CEO',
       role: 'Caretaker',
       salaryRaw: '40,000',
       arrangement: 'onsite',
-      techStack: '',
+      jobSpecUrl: 'https://hogwarts.example/caretaker',
       pitch: 'Mrs Norris approves.',
       isRealJob: true,
       submissionId: 'not-a-uuid',
     };
     storage.data.set(
       DRAFT_STORAGE_KEY,
-      JSON.stringify({ state: { draft: saved, submissionAttempted: true }, version: 2 }),
+      JSON.stringify({ state: { draft: saved, submissionAttempted: true }, version: 3 }),
     );
     const { draft, submissionAttempted } = createGobletStore(storage, 1440).getState();
     expect(draft.company).toBe('Hogwarts School');
+    expect(draft.senderRole).toBe('CEO');
+    expect(draft.jobSpecUrl).toBe('https://hogwarts.example/caretaker');
     expect(isUuid(draft.submissionId)).toBe(true);
     expect(submissionAttempted).toBe(false);
+  });
+
+  it('migrates a v2 draft without senderRole or jobSpecUrl gracefully', () => {
+    const legacy = {
+      email: 'a@b.example',
+      company: 'C',
+      role: 'R',
+      salaryRaw: '1',
+      arrangement: 'remote',
+      techStack: 'TypeScript',
+      pitch: 'P',
+      isRealJob: false,
+      submissionId: '6f1c3e1a-1d2b-4f4e-9a1b-2c3d4e5f6a7b',
+    };
+    expect(restoreDraft(legacy)).toEqual({
+      email: 'a@b.example',
+      company: 'C',
+      senderRole: '',
+      role: 'R',
+      salaryRaw: '1',
+      arrangement: 'remote',
+      jobSpecUrl: '',
+      pitch: 'P',
+      isRealJob: false,
+      submissionId: '6f1c3e1a-1d2b-4f4e-9a1b-2c3d4e5f6a7b',
+    });
   });
 
   it('drops a saved draft with any wrongly typed field', () => {
     const base = {
       email: 'a@b.example',
       company: 'C',
+      senderRole: 'Founder / Co-founder',
       role: 'R',
       salaryRaw: '1',
       arrangement: 'remote',
-      techStack: '',
+      jobSpecUrl: '',
       pitch: 'P',
       isRealJob: false,
       submissionId: '6f1c3e1a-1d2b-4f4e-9a1b-2c3d4e5f6a7b',
     };
     expect(restoreDraft(base)).toEqual(base);
+    expect(restoreDraft({ ...base, senderRole: 99 })).toBeUndefined();
+    expect(restoreDraft({ ...base, jobSpecUrl: false })).toBeUndefined();
     expect(restoreDraft({ ...base, isRealJob: 'yes' })).toBeUndefined();
     expect(restoreDraft({ ...base, arrangement: 'moon' })).toBeUndefined();
     expect(restoreDraft({ ...base, pitch: 42 })).toBeUndefined();

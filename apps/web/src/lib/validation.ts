@@ -6,24 +6,26 @@ import {
   type Arrangement,
   formatGbp,
   isValidEmail,
+  isValidJobSpecUrl,
   MAX_COMPANY_CHARS,
   MAX_EMAIL_CHARS,
+  MAX_JOB_SPEC_URL_CHARS,
   MAX_PITCH_CHARS,
   MAX_ROLE_CHARS,
   MAX_SALARY_GBP,
+  MAX_SENDER_ROLE_CHARS,
   parseSalaryInput,
 } from '@goblet/api';
 import { ERRORS } from '../copy';
 
-export const MAX_TECH_STACK_INPUT_CHARS = 200;
-
 export type Draft = {
   readonly email: string;
   readonly company: string;
+  readonly senderRole: string;
   readonly role: string;
   readonly salaryRaw: string;
   readonly arrangement: Arrangement | '';
-  readonly techStack: string;
+  readonly jobSpecUrl: string;
   readonly pitch: string;
   readonly isRealJob: boolean;
   readonly submissionId: string;
@@ -32,20 +34,22 @@ export type Draft = {
 export type FieldName =
   | 'email'
   | 'company'
+  | 'senderRole'
   | 'role'
   | 'salary'
   | 'arrangement'
-  | 'techStack'
+  | 'jobSpecUrl'
   | 'pitch';
 
 /** Strict visual order of the form, used to focus the first failing field. */
 export const FIELD_ORDER: readonly FieldName[] = [
   'email',
   'company',
+  'senderRole',
   'role',
   'salary',
   'arrangement',
-  'techStack',
+  'jobSpecUrl',
   'pitch',
 ];
 
@@ -115,16 +119,29 @@ export const fieldError = (draft: Draft, field: FieldName): string | undefined =
         ERRORS.companyEmpty,
         ERRORS.companyTooLong,
       );
+    case 'senderRole':
+      return textError(
+        draft.senderRole,
+        MAX_SENDER_ROLE_CHARS,
+        ERRORS.senderRoleEmpty,
+        ERRORS.senderRoleTooLong,
+      );
     case 'role':
       return textError(draft.role, MAX_ROLE_CHARS, ERRORS.roleEmpty, ERRORS.roleTooLong);
     case 'salary':
       return salaryError(draft.salaryRaw);
     case 'arrangement':
       return draft.arrangement === '' ? ERRORS.arrangementEmpty : undefined;
-    case 'techStack':
-      return countChars(draft.techStack.trim()) > MAX_TECH_STACK_INPUT_CHARS
-        ? ERRORS.techStackTooLong
-        : undefined;
+    case 'jobSpecUrl': {
+      const trimmed = draft.jobSpecUrl.trim();
+      if (trimmed.length === 0) {
+        return undefined;
+      }
+      if (trimmed.length > MAX_JOB_SPEC_URL_CHARS) {
+        return ERRORS.jobSpecUrlTooLong;
+      }
+      return isValidJobSpecUrl(trimmed) ? undefined : ERRORS.jobSpecUrlInvalid;
+    }
     case 'pitch': {
       const trimmed = draft.pitch.trim();
       if (trimmed.length === 0) {

@@ -1,4 +1,6 @@
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
@@ -7,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { BURNING, PRACTICE, SUBMIT_ERRORS, THROW, THROW_AGAIN } from '../copy';
+import { BURNING, MISS_GRILL_TIERS, PRACTICE, SUBMIT_ERRORS, THROW, THROW_AGAIN } from '../copy';
 import { useStableCallback } from '../hooks/useStableCallback';
 import { prefetchSubmit, startSubmission } from '../lib/submission';
 import { turnstile } from '../lib/turnstile';
@@ -24,7 +26,7 @@ import {
   type GestureSample,
   isThrowGesture,
   perfectThrow,
-  pickMissLine,
+  pickMissFeedback,
   resolveThrow,
   sampleTrajectory,
   type ThrowTrajectory3D,
@@ -40,6 +42,23 @@ const REST_TILT_Z_DEG = -2.5;
 const HIT_PAD_PX = 28;
 const PRACTICE_RESET_DELAY_MS = 380;
 const ZERO: Vec2 = { x: 0, y: 0 };
+const TOTAL_TIERS = MISS_GRILL_TIERS.length;
+const PIP_TIERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
+const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
+
+const pipBand = (pip: number): 'close' | 'mid' | 'harsh' | 'brutal' => {
+  if (pip <= 3) {
+    return 'close';
+  }
+  if (pip <= 6) {
+    return 'mid';
+  }
+  if (pip <= 9) {
+    return 'harsh';
+  }
+  return 'brutal';
+};
 
 type Phase = 'ready' | 'dragging' | 'flying' | 'returning';
 
@@ -80,14 +99,24 @@ export const ThrowStage = ({
   engineRef,
   onIgnite,
 }: Props) => {
-  const stage = useGoblet(state => state.stage);
-  const practice = useGoblet(state => state.practice);
+  const rawStage = useGoblet(state => state.stage);
+  const rawPractice = useGoblet(state => state.practice);
+  const isStageActive = rawStage === 'throw' || rawStage === 'burning';
+  const frozenRef = useRef<{ readonly stage: 'throw' | 'burning'; readonly practice: boolean }>({
+    stage: rawStage === 'burning' ? 'burning' : 'throw',
+    practice: rawPractice,
+  });
+  if (isStageActive) {
+    frozenRef.current = { stage: rawStage, practice: rawPractice };
+  }
+  const stage = frozenRef.current.stage;
+  const practice = frozenRef.current.practice;
   const practiceHits = useGoblet(state => state.practiceHits);
   const practiceStreak = useGoblet(state => state.practiceStreak);
   const lastPracticeLine = useGoblet(state => state.lastPracticeLine);
   const role = useGoblet(state => state.draft.role);
   const missCount = useGoblet(state => state.missCount);
-  const lastMissLine = useGoblet(state => state.lastMissLine);
+  const lastMiss = useGoblet(state => state.lastMiss);
   const submitError = useGoblet(state => state.submitError);
 
   const [phase, setPhase] = useState<Phase>('ready');
@@ -145,8 +174,12 @@ export const ThrowStage = ({
   });
 
   const restTransform = `translate3d(${rest.x - paperWidth / 2}px, ${rest.y - paperHeight / 2}px, 0) perspective(720px) rotateX(${REST_TILT_X_DEG}deg) rotateZ(${REST_TILT_Z_DEG}deg)`;
+  const returnOriginTransform = `translate3d(${rest.x - paperWidth / 2}px, ${rest.y - paperHeight / 2 + 24}px, 0) perspective(720px) rotateX(${REST_TILT_X_DEG + 6}deg) rotateZ(${REST_TILT_Z_DEG}deg) scale(0.94)`;
 
   useEffect(() => {
+    if (!isStageActive) {
+      return;
+    }
     window.scrollTo(0, 0);
     if (practice) {
       setAnnouncement(PRACTICE.entryAnnouncement);
@@ -154,7 +187,24 @@ export const ThrowStage = ({
     }
     prefetchSubmit();
     setAnnouncement(THROW.foldedAnnouncement);
-  }, [practice]);
+  }, [practice, isStageActive]);
+
+  // Cancel any active pointer gesture or in-flight paper immediately when leaving the throw stage.
+  useEffect(() => {
+    if (isStageActive) {
+      return;
+    }
+    gestureRef.current = undefined;
+    detachListenersRef.current?.();
+    detachListenersRef.current = undefined;
+    cancelAnimationFrame(flightFrameRef.current);
+    flightFrameRef.current = 0;
+    if (returnTimerRef.current !== undefined) {
+      clearTimeout(returnTimerRef.current);
+      returnTimerRef.current = undefined;
+    }
+    engineRef.current?.cancelPaper();
+  }, [isStageActive, engineRef]);
 
   useEffect(() => {
     if (!burning) {
@@ -194,11 +244,15 @@ export const ThrowStage = ({
   };
 
   const completeThrow = useStableCallback(
-    (trajectory: ThrowTrajectory3D, ignitedEarly: boolean) => {
+    (trajectory: ThrowTrajectory3D, ignitedEarly: boolean, launchedPractice: boolean) => {
       const state = gobletStore.getState();
+      // Never commit a landing after exiting `throw` or switching between practice and real mode.
+      if (state.stage !== 'throw' || state.practice !== launchedPractice) {
+        return;
+      }
       if (trajectory.kind === 'hit') {
-        placePaper(restTransform, 0);
-        if (state.practice) {
+        placePaper(returnOriginTransform, 0);
+        if (launchedPractice) {
           if (!ignitedEarly) {
             onIgnite(true);
           }
@@ -223,19 +277,33 @@ export const ThrowStage = ({
         return;
       }
 
-      const miss = pickMissLine(state.missCount + 1, state.lastMissIndex, trajectory);
+      const miss = pickMissFeedback(state.missCount + 1, state.lastMissKey, trajectory);
       state.recordMiss(miss);
       setAnnouncement(
-        state.practice ? PRACTICE.missAnnouncement(miss.line) : THROW.missAnnouncement(miss.line),
+        launchedPractice
+          ? PRACTICE.missAnnouncement(
+              miss.rank,
+              miss.directionTag,
+              miss.distanceLabel,
+              miss.tier,
+              miss.line,
+            )
+          : THROW.missAnnouncement(
+              miss.rank,
+              miss.directionTag,
+              miss.distanceLabel,
+              miss.tier,
+              miss.line,
+            ),
       );
-      placePaper(restTransform, 0);
+      placePaper(reducedMotion ? restTransform : returnOriginTransform, 0);
       requestAnimationFrame(() => setPhase('ready'));
     },
   );
 
   /** Runs a simple perspective-projected 2D DOM flight when WebGL is unavailable. */
   const animateFallbackFlight = useStableCallback(
-    (trajectory: ThrowTrajectory3D, releaseScreen: Vec2) => {
+    (trajectory: ThrowTrajectory3D, releaseScreen: Vec2, launchedPractice: boolean) => {
       const started = performance.now();
       const camZ = 18.8;
       const pxPerUnit = layout.scale * 100;
@@ -261,7 +329,7 @@ export const ThrowStage = ({
         );
         if (elapsedS >= trajectory.totalDuration) {
           flightFrameRef.current = 0;
-          completeThrow(trajectory, false);
+          completeThrow(trajectory, false, launchedPractice);
           return;
         }
         flightFrameRef.current = requestAnimationFrame(step);
@@ -272,20 +340,27 @@ export const ThrowStage = ({
 
   const launchTrajectory = useStableCallback(
     (trajectory: ThrowTrajectory3D, use3D: boolean, releaseScreen: Vec2) => {
-      if (phaseRef.current === 'flying' || phaseRef.current === 'returning' || burning) {
+      const state = gobletStore.getState();
+      if (
+        state.stage !== 'throw' ||
+        phaseRef.current === 'flying' ||
+        phaseRef.current === 'returning' ||
+        burning
+      ) {
         return;
       }
+      const launchedPractice = state.practice;
       // Drop any in-progress pointer gesture so releasing it later cannot interrupt this flight.
       gestureRef.current = undefined;
       detachListenersRef.current?.();
       detachListenersRef.current = undefined;
-      if (!practice) {
-        gobletStore.getState().clearSubmitError();
+      if (!launchedPractice) {
+        state.clearSubmitError();
       }
       setDragOffset(undefined);
 
       if (reducedMotion) {
-        completeThrow(trajectory, false);
+        completeThrow(trajectory, false, launchedPractice);
         return;
       }
 
@@ -299,13 +374,13 @@ export const ThrowStage = ({
         engine.launchPaper(trajectory, {
           onHitRim: () => {
             ignitedEarly = true;
-            onIgnite(gobletStore.getState().practice);
+            onIgnite(launchedPractice);
           },
-          onComplete: () => completeThrow(trajectory, ignitedEarly),
+          onComplete: () => completeThrow(trajectory, ignitedEarly, launchedPractice),
         });
         return;
       }
-      animateFallbackFlight(trajectory, releaseScreen);
+      animateFallbackFlight(trajectory, releaseScreen, launchedPractice);
     },
   );
 
@@ -321,7 +396,7 @@ export const ThrowStage = ({
   });
 
   const castDirectly = () => {
-    if (practice || phaseRef.current !== 'ready') {
+    if (practice || phaseRef.current !== 'ready' || gobletStore.getState().stage !== 'throw') {
       return;
     }
     const engine = engineRef.current;
@@ -391,7 +466,12 @@ export const ThrowStage = ({
   );
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (phase !== 'ready' || burning || (event.pointerType === 'mouse' && event.button !== 0)) {
+    if (
+      phase !== 'ready' ||
+      burning ||
+      gobletStore.getState().stage !== 'throw' ||
+      (event.pointerType === 'mouse' && event.button !== 0)
+    ) {
       return;
     }
     event.preventDefault();
@@ -481,13 +561,19 @@ export const ThrowStage = ({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || burning || phase === 'flying') {
+      const state = gobletStore.getState();
+      if (event.key !== 'Escape' || state.stage !== 'throw' || burning || phase === 'flying') {
         return;
       }
-      if (gobletStore.getState().practice) {
-        gobletStore.getState().exitPractice('arrival');
+      // Cancel any active drag before leaving `throw` so releasing it cannot launch a late throw.
+      gestureRef.current = undefined;
+      detachListenersRef.current?.();
+      detachListenersRef.current = undefined;
+      setDragOffset(undefined);
+      if (state.practice) {
+        state.exitPractice('arrival');
       } else {
-        gobletStore.getState().unfold();
+        state.unfold();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -509,9 +595,9 @@ export const ThrowStage = ({
     if (phase === 'ready' || phase === 'dragging') {
       placePaper(paperTransform, 1);
     } else if (phase === 'returning') {
-      placePaper(restTransform, 0);
+      placePaper(reducedMotion ? restTransform : returnOriginTransform, 0);
     }
-  }, [phase, paperTransform, restTransform, burning]);
+  }, [phase, paperTransform, restTransform, returnOriginTransform, reducedMotion, burning]);
 
   const srStatus = (() => {
     if (!burning) {
@@ -523,15 +609,33 @@ export const ThrowStage = ({
   const busy = phase === 'flying' || phase === 'returning';
   const actionsDisabled = busy || phase === 'dragging';
   const staticHint = !practice && !burning && (staticRenderer || reducedMotion);
-  const reactionLine = (() => {
+  const callout = (() => {
     if (burning || error !== undefined) {
       return undefined;
     }
     if (practice && lastPracticeLine !== undefined) {
-      return { key: `hit-${practiceHits}`, text: lastPracticeLine, warm: true };
+      return {
+        kind: 'hit' as const,
+        key: `hit-${practiceHits}`,
+        severity: 'hit' as const,
+        rank: PRACTICE.hitStamp(practiceStreak),
+        tag: PRACTICE.hitTag(practiceStreak),
+        distanceLabel: undefined,
+        tier: undefined,
+        line: lastPracticeLine,
+      };
     }
-    if (lastMissLine !== undefined) {
-      return { key: `miss-${missCount}`, text: lastMissLine, warm: false };
+    if (lastMiss !== undefined) {
+      return {
+        kind: 'miss' as const,
+        key: `miss-${missCount}-${lastMiss.key}`,
+        severity: lastMiss.severity,
+        rank: lastMiss.rank,
+        tag: lastMiss.directionTag,
+        distanceLabel: lastMiss.distanceLabel,
+        tier: lastMiss.tier,
+        line: lastMiss.line,
+      };
     }
     return undefined;
   })();
@@ -582,22 +686,165 @@ export const ThrowStage = ({
     );
   }
 
+  const instantExit = { opacity: 0, transition: { duration: 0 } };
+  const visibleCallout = phase === 'flying' ? undefined : callout;
+  let dataPractice: 'true' | 'false' | undefined;
+  if (isStageActive) {
+    dataPractice = practice ? 'true' : 'false';
+  }
+  const errorInitial = (() => {
+    if (reducedMotion) {
+      return false as const;
+    }
+    return isDesktop ? { opacity: 0, x: -28 } : { opacity: 0, y: -18 };
+  })();
+  const errorExit = (() => {
+    if (reducedMotion) {
+      return instantExit;
+    }
+    return isDesktop
+      ? { opacity: 0, x: -24, transition: { duration: 0.2, ease: EXIT_EASE } }
+      : { opacity: 0, y: -14, transition: { duration: 0.2, ease: EXIT_EASE } };
+  })();
+
   return (
     <div
-      className="fixed inset-0 z-10 overflow-hidden"
+      className={`fixed inset-0 z-10 overflow-hidden ${isStageActive ? 'pointer-events-auto' : 'pointer-events-none'}`}
       style={{ overscrollBehavior: 'contain' }}
-      data-practice={practice ? 'true' : 'false'}
-      data-throw-phase={phase}
+      inert={!isStageActive}
+      data-practice={dataPractice}
+      data-throw-phase={isStageActive ? phase : undefined}
     >
-      {/* Subtle practice landed/streak counter tucked cleanly at top-right */}
-      {practice && practiceHits > 0 ? (
-        <p
-          className="hall-hint pointer-events-none fixed top-[26px] right-5 z-20 m-0 text-[10.5px] text-[#d9c08a] min-[900px]:top-[40px] min-[900px]:right-12 min-[900px]:text-[11px]"
-          data-practice-counter=""
-        >
-          {PRACTICE.counter(practiceHits, practiceStreak)}
-        </p>
-      ) : null}
+      {/* Compact arcade score badge tucked cleanly at top-right once the first practice shot lands */}
+      <AnimatePresence>
+        {practice && practiceHits > 0 ? (
+          <motion.div
+            key="practice-hud"
+            className="pointer-events-none fixed top-[16px] right-4 z-20 min-[900px]:top-[28px] min-[900px]:right-12"
+            initial={reducedMotion ? false : { opacity: 0, x: 24, y: -6, scale: 0.92 }}
+            animate={{
+              opacity: 1,
+              x: 0,
+              y: 0,
+              scale: 1,
+              transition: { duration: reducedMotion ? 0 : 0.36, ease: ENTER_EASE },
+            }}
+            exit={
+              reducedMotion
+                ? instantExit
+                : {
+                    opacity: 0,
+                    x: 20,
+                    scale: 0.94,
+                    transition: { duration: 0.22, ease: EXIT_EASE },
+                  }
+            }
+          >
+            <p
+              key={`score-${practiceHits}-${practiceStreak}`}
+              className="practice-hud m-0 flex items-center gap-2"
+              data-practice-counter={isStageActive ? '' : undefined}
+              data-streak={practiceStreak >= 2 ? 'true' : 'false'}
+            >
+              <span className="tabular-nums">{practiceHits} landed</span>
+              {practiceStreak >= 2 ? (
+                <>
+                  <span className="sr-only"> · </span>
+                  <span aria-hidden="true" className="toss-diamond" />
+                  <span className="practice-hud-streak tabular-nums">{practiceStreak}× streak</span>
+                </>
+              ) : null}
+            </p>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      {/* Prominent top-centre arcade/RPG judgment callout for missed throws (both modes) & practice hits */}
+      <div
+        className={
+          isDesktop
+            ? 'pointer-events-none fixed top-[62px] left-1/2 z-20 w-[min(560px,82vw)] -translate-x-1/2 min-[1080px]:top-[20px] min-[1080px]:w-auto min-[1080px]:min-w-[380px] min-[1080px]:max-w-[min(600px,calc(100vw-460px))]'
+            : 'pointer-events-none fixed top-[50px] left-1/2 z-20 w-[min(92vw,372px)] -translate-x-1/2'
+        }
+        aria-hidden="true"
+      >
+        <AnimatePresence mode="popLayout">
+          {visibleCallout !== undefined ? (
+            <motion.div
+              key={visibleCallout.key}
+              initial={false}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : {
+                      opacity: 0,
+                      y: -18,
+                      scale: 0.95,
+                      transition: { duration: 0.22, ease: EXIT_EASE },
+                    }
+              }
+            >
+              <div
+                className="toss-callout"
+                data-throw-reaction={isStageActive ? '' : undefined}
+                data-severity={visibleCallout.severity}
+                data-tier={
+                  visibleCallout.tier === undefined ? undefined : String(visibleCallout.tier)
+                }
+              >
+                <div className="toss-callout-meta">
+                  <span className="toss-callout-rank">{visibleCallout.rank}</span>
+                  <span className="toss-diamond" />
+                  <span className="toss-callout-telemetry tabular-nums">
+                    <span className="-mr-[0.14em]">{visibleCallout.tag}</span>
+                    {visibleCallout.distanceLabel !== undefined ? (
+                      <>
+                        <span className="toss-callout-dot">·</span>
+                        <span className="normal-case tracking-[0.04em]">
+                          {visibleCallout.distanceLabel}
+                        </span>
+                      </>
+                    ) : null}
+                  </span>
+                </div>
+
+                {visibleCallout.tier === undefined ? (
+                  <div className="toss-hit-rule">
+                    <span className="toss-hit-line" />
+                    <span className="toss-diamond" />
+                    <span className="toss-hit-line" />
+                  </div>
+                ) : (
+                  <div className="toss-gauge-row">
+                    <div className="toss-gauge">
+                      {PIP_TIERS.map(pip => {
+                        const active = pip <= visibleCallout.tier;
+                        const lead = pip === visibleCallout.tier;
+                        return (
+                          <span
+                            key={pip}
+                            className="toss-pip"
+                            data-band={pipBand(pip)}
+                            data-active={active ? 'true' : 'false'}
+                            data-lead={lead ? 'true' : 'false'}
+                            style={{ '--pip-i': pip } as CSSProperties}
+                          />
+                        );
+                      })}
+                    </div>
+                    <span className="toss-tier-label tabular-nums">
+                      {visibleCallout.tier}/{TOTAL_TIERS}
+                    </span>
+                  </div>
+                )}
+
+                <p className="toss-callout-line m-0">{visibleCallout.line}</p>
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
 
       {/* Resting / dragged quarter-folded parchment sheet (with generous invisible grab padding) */}
       {burning ? null : (
@@ -605,15 +852,18 @@ export const ThrowStage = ({
           ref={paperRef}
           role="img"
           aria-label={practice ? PRACTICE.parcelLabel : THROW.parcelLabel}
-          data-folded-paper=""
+          data-folded-paper={isStageActive ? '' : undefined}
           className="paper-handle absolute top-0 left-0"
           data-dragging={phase === 'dragging' ? 'true' : 'false'}
           style={{
             width: paperWidth,
             height: paperHeight,
             transformOrigin: '50% 50%',
-            transition: phase === 'ready' ? 'opacity 260ms ease, transform 240ms ease' : 'none',
-            pointerEvents: busy ? 'none' : 'auto',
+            transition:
+              phase === 'ready' && !reducedMotion
+                ? 'opacity 280ms ease, transform 320ms cubic-bezier(0.2, 0.88, 0.24, 1)'
+                : 'none',
+            pointerEvents: busy || !isStageActive ? 'none' : 'auto',
             filter:
               'drop-shadow(0 26px 24px rgba(0,0,0,0.72)) drop-shadow(0 2px 3px rgba(0,0,0,0.52))',
           }}
@@ -631,59 +881,114 @@ export const ThrowStage = ({
         </div>
       )}
 
-      {/* Reaction line (miss line / practice hit line / burning hold status) — zero resting hint */}
+      {/* Quiet bottom status (burning hold / static fallback hint) and hall controls */}
       {isDesktop ? (
         <>
-          {reactionLine !== undefined ? (
-            <p
-              key={reactionLine.key}
-              className={`hall-line pointer-events-none fixed left-1/2 z-20 m-0 -translate-x-1/2 text-center text-[20px] ${reactionLine.warm ? 'text-[#ebd6a6]' : ''}`}
-              style={{
-                bottom: width >= 1180 ? 22 : Math.round(height - rest.y + paperHeight * 0.5 + 26),
-                maxWidth: width >= 1180 ? 'min(520px, calc(100vw - 680px))' : 'min(480px, 80vw)',
-              }}
-              data-throw-reaction=""
-            >
-              {reactionLine.text}
-            </p>
-          ) : null}
+          <div className="pointer-events-none fixed bottom-12 left-1/2 z-20 -translate-x-1/2">
+            <AnimatePresence mode="wait">
+              {burning ? (
+                <motion.p
+                  key={slow ? 'burning-slow' : 'burning-fast'}
+                  className="hall-hint m-0 text-center text-[#d9c08a]"
+                  aria-hidden="true"
+                  initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                  animate={{
+                    opacity: 1,
+                    y: 0,
+                    transition: { duration: reducedMotion ? 0 : 0.34, ease: ENTER_EASE },
+                  }}
+                  exit={
+                    reducedMotion
+                      ? instantExit
+                      : { opacity: 0, y: -10, transition: { duration: 0.2, ease: EXIT_EASE } }
+                  }
+                >
+                  {slow ? BURNING.statusSlow : BURNING.status}
+                </motion.p>
+              ) : null}
+            </AnimatePresence>
+          </div>
 
-          {burning ? (
-            <p
-              className="hall-hint pointer-events-none fixed bottom-12 left-1/2 z-20 m-0 -translate-x-1/2 text-center text-[#d9c08a]"
-              aria-hidden="true"
-            >
-              {slow ? BURNING.statusSlow : BURNING.status}
-            </p>
-          ) : null}
+          <AnimatePresence>
+            {staticHint ? (
+              <motion.p
+                key="static-hint"
+                className="hall-hint pointer-events-none fixed bottom-[28px] left-1/2 z-20 m-0 -translate-x-1/2 text-center"
+                initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  transition: { duration: reducedMotion ? 0 : 0.34, ease: ENTER_EASE },
+                }}
+                exit={
+                  reducedMotion
+                    ? instantExit
+                    : { opacity: 0, y: 10, transition: { duration: 0.2, ease: EXIT_EASE } }
+                }
+              >
+                {THROW.hintStatic}
+              </motion.p>
+            ) : null}
+          </AnimatePresence>
 
-          {staticHint ? (
-            <p className="hall-hint pointer-events-none fixed bottom-[28px] left-1/2 z-20 m-0 -translate-x-1/2 text-center">
-              {THROW.hintStatic}
-            </p>
-          ) : null}
+          <motion.div
+            className="pointer-events-none fixed bottom-[16px] left-12 z-20"
+            initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+            animate={{
+              opacity: 0.8,
+              y: 0,
+              transition: { duration: reducedMotion ? 0 : 0.38, ease: ENTER_EASE },
+            }}
+          >
+            <UtilityLinks />
+          </motion.div>
 
-          <UtilityLinks className="fixed bottom-[16px] left-12 z-20 opacity-80" />
-          {actionButtons !== null ? (
-            <div className="fixed right-12 bottom-[16px] z-20">{actionButtons}</div>
-          ) : null}
+          <AnimatePresence>
+            {actionButtons !== null ? (
+              <motion.div
+                key={practice ? 'actions-practice' : 'actions-real'}
+                className="fixed right-12 bottom-[16px] z-20"
+                initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  transition: { duration: reducedMotion ? 0 : 0.38, ease: ENTER_EASE },
+                }}
+                exit={
+                  reducedMotion
+                    ? instantExit
+                    : { opacity: 0, y: 16, transition: { duration: 0.22, ease: EXIT_EASE } }
+                }
+              >
+                {actionButtons}
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
         </>
       ) : (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-end px-4 pb-1.5">
-          {reactionLine !== undefined ? (
-            <p
-              key={reactionLine.key}
-              className={`hall-line mb-3 m-0 max-w-[92vw] text-center text-[17.5px] ${reactionLine.warm ? 'text-[#ebd6a6]' : ''}`}
-              data-throw-reaction=""
-            >
-              {reactionLine.text}
-            </p>
-          ) : null}
-          {burning ? (
-            <p className="hall-hint mb-6 m-0 text-center text-[#d9c08a]" aria-hidden="true">
-              {slow ? BURNING.statusSlow : BURNING.status}
-            </p>
-          ) : null}
+          <AnimatePresence mode="wait">
+            {burning ? (
+              <motion.p
+                key={slow ? 'mobile-burning-slow' : 'mobile-burning-fast'}
+                className="hall-hint mb-6 m-0 text-center text-[#d9c08a]"
+                aria-hidden="true"
+                initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  transition: { duration: reducedMotion ? 0 : 0.34, ease: ENTER_EASE },
+                }}
+                exit={
+                  reducedMotion
+                    ? instantExit
+                    : { opacity: 0, y: -10, transition: { duration: 0.2, ease: EXIT_EASE } }
+                }
+              >
+                {slow ? BURNING.statusSlow : BURNING.status}
+              </motion.p>
+            ) : null}
+          </AnimatePresence>
           <div
             ref={restSlotRef}
             aria-hidden="true"
@@ -692,40 +997,82 @@ export const ThrowStage = ({
           {staticHint ? (
             <p className="hall-hint mb-1.5 m-0 text-center text-balance">{THROW.hintStatic}</p>
           ) : null}
-          {actionButtons !== null ? (
-            <div className="pointer-events-auto flex w-full justify-center">{actionButtons}</div>
-          ) : null}
-          <UtilityLinks className="mt-0.5 justify-center text-[10px] opacity-80" />
+          <AnimatePresence>
+            {actionButtons !== null ? (
+              <motion.div
+                key={practice ? 'mobile-actions-practice' : 'mobile-actions-real'}
+                className="pointer-events-auto flex w-full justify-center"
+                initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  transition: { duration: reducedMotion ? 0 : 0.36, ease: ENTER_EASE },
+                }}
+                exit={
+                  reducedMotion
+                    ? instantExit
+                    : { opacity: 0, y: 14, transition: { duration: 0.2, ease: EXIT_EASE } }
+                }
+              >
+                {actionButtons}
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+          <motion.div
+            initial={reducedMotion ? false : { opacity: 0, y: 14 }}
+            animate={{
+              opacity: 0.8,
+              y: 0,
+              transition: {
+                duration: reducedMotion ? 0 : 0.36,
+                delay: reducedMotion ? 0 : 0.05,
+                ease: ENTER_EASE,
+              },
+            }}
+          >
+            <UtilityLinks className="mt-0.5 justify-center text-[10px]" />
+          </motion.div>
         </div>
       )}
 
-      {error !== undefined && !burning ? (
-        <div
-          className={
-            isDesktop
-              ? 'notice fixed top-[118px] left-12 z-20 max-w-[390px]'
-              : 'notice fixed top-[58px] right-4 left-4 z-20'
-          }
-          role="alert"
-        >
-          <p className="notice-line m-0">{error.line}</p>
-          <p className="notice-reason m-0">{error.reason}</p>
-          {error.canThrowAgain ? (
-            <button
-              type="button"
-              className="hall-ctl gilt mt-1"
-              onClick={() => {
-                if (submitError === 'turnstile') {
-                  turnstile.refresh();
-                }
-                gobletStore.getState().clearSubmitError();
-              }}
-            >
-              <span>{THROW_AGAIN}</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <AnimatePresence>
+        {error !== undefined && !burning ? (
+          <motion.div
+            key={submitError}
+            className={
+              isDesktop
+                ? 'notice fixed top-[118px] left-12 z-20 max-w-[390px]'
+                : 'notice fixed top-[58px] right-4 left-4 z-20'
+            }
+            role="alert"
+            initial={errorInitial}
+            animate={{
+              opacity: 1,
+              x: 0,
+              y: 0,
+              transition: { duration: reducedMotion ? 0 : 0.32, ease: ENTER_EASE },
+            }}
+            exit={errorExit}
+          >
+            <p className="notice-line m-0">{error.line}</p>
+            <p className="notice-reason m-0">{error.reason}</p>
+            {error.canThrowAgain ? (
+              <button
+                type="button"
+                className="hall-ctl gilt mt-1"
+                onClick={() => {
+                  if (submitError === 'turnstile') {
+                    turnstile.refresh();
+                  }
+                  gobletStore.getState().clearSubmitError();
+                }}
+              >
+                <span>{THROW_AGAIN}</span>
+              </button>
+            ) : null}
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
 
       <p className="sr-only" aria-live="polite">
         {burning ? '' : announcement}

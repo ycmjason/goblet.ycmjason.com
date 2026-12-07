@@ -38,11 +38,14 @@ const ENGINE_MODE: Readonly<Record<Stage, EngineMode>> = {
 
 /** Delay after first 3D orbit/zoom on mobile before showing the breathing cup outline glow. */
 const MOBILE_OUTLINE_DELAY_MS = 3_000;
+const ENTER_EASE = [0.2, 0.88, 0.24, 1] as const;
+const EXIT_EASE = [0.4, 0, 0.7, 1] as const;
 
 type Renderer = 'fallback' | 'webgl';
 
 export const App = () => {
   const stage = useGoblet(state => state.stage);
+  const practice = useGoblet(state => state.practice);
   const draft = useGoblet(state => state.draft);
   const { width, height } = useViewport();
   const isDesktop = width >= DESKTOP_MIN_WIDTH;
@@ -173,10 +176,31 @@ export const App = () => {
     [reducedMotion],
   );
 
+  const onRequestPractice = useCallback(
+    (rect: FoldOriginRect | undefined) => {
+      if (gobletStore.getState().stage !== 'form') {
+        return;
+      }
+      foldOriginRef.current = rect;
+      if (reducedMotion) {
+        gobletStore.getState().startPractice();
+        return;
+      }
+      gobletStore.getState().beginPracticeFolding();
+    },
+    [reducedMotion],
+  );
+
   const onFoldComplete = useCallback(() => {
-    if (gobletStore.getState().stage === 'folding') {
-      gobletStore.getState().fold();
+    const state = gobletStore.getState();
+    if (state.stage !== 'folding') {
+      return;
     }
+    if (state.practice) {
+      state.startPractice();
+      return;
+    }
+    state.fold();
   }, []);
 
   const onFoldCancel = useCallback(() => {
@@ -194,20 +218,32 @@ export const App = () => {
 
   const sheetWidth = desktopSheetWidth(width);
   const sheetVariants = {
-    hidden: { opacity: 0, y: 28 },
+    hidden: isDesktop ? { opacity: 0, x: 76, y: 12, rotate: 1.1 } : { opacity: 0, y: 54 },
     visible: {
       opacity: 1,
+      x: 0,
       y: 0,
-      transition: { duration: 0.45, ease: [0.22, 0.7, 0.2, 1] as const },
+      rotate: 0,
+      transition: { duration: isDesktop ? 0.5 : 0.44, ease: ENTER_EASE },
     },
-    exit: (nextStage: Stage) =>
-      reducedMotion || nextStage === 'folding'
-        ? { opacity: 0, transition: { duration: 0 } }
+    exit: (nextStage: Stage) => {
+      if (reducedMotion || nextStage === 'folding') {
+        return { opacity: 0, transition: { duration: 0 } };
+      }
+      return isDesktop
+        ? {
+            opacity: 0,
+            x: 68,
+            y: 12,
+            rotate: 0.9,
+            transition: { duration: 0.32, ease: EXIT_EASE },
+          }
         : {
             opacity: 0,
-            y: 28,
-            transition: { duration: 0.3, ease: [0.4, 0, 0.6, 1] as const },
-          },
+            y: 44,
+            transition: { duration: 0.28, ease: EXIT_EASE },
+          };
+    },
   };
   const motionProps = {
     variants: sheetVariants,
@@ -215,6 +251,7 @@ export const App = () => {
     animate: 'visible',
     exit: 'exit',
   };
+  const instantExit = { opacity: 0, transition: { duration: 0 } };
   const rootStyle = {
     '--rim-x': `${layout.rimX}px`,
     '--rim-y': `${layout.rimY}px`,
@@ -265,27 +302,128 @@ export const App = () => {
           />
         ) : null}
 
-        {showDesktopSideChrome ? (
-          <div className="pointer-events-auto fixed top-[52px] left-16 z-20">
-            <Lockup />
-            {stage === 'form' ? <Whisper className="mt-3" /> : null}
-          </div>
-        ) : null}
-        {isDesktop && isTossChrome ? (
-          <div className="pointer-events-none fixed top-[32px] left-12 z-20 opacity-90">
-            <Lockup compact />
-          </div>
-        ) : null}
-        {!isDesktop && isTossChrome ? (
-          <div className="pointer-events-none fixed top-[18px] left-5 z-20 opacity-90">
-            <Lockup compact />
-          </div>
-        ) : null}
-        {showDesktopSideChrome ? (
-          <UtilityLinks className="fixed bottom-[22px] left-16 z-20" />
-        ) : null}
+        <AnimatePresence>
+          {showDesktopSideChrome ? (
+            <motion.div
+              key="desktop-side-lockup"
+              className="pointer-events-auto fixed top-[52px] left-16 z-20"
+              initial={reducedMotion ? false : { opacity: 0, x: -30 }}
+              animate={{
+                opacity: 1,
+                x: 0,
+                transition: { duration: reducedMotion ? 0 : 0.46, ease: ENTER_EASE },
+              }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : { opacity: 0, x: -24, transition: { duration: 0.28, ease: EXIT_EASE } }
+              }
+            >
+              <Lockup />
+              <AnimatePresence>
+                {stage === 'form' ? (
+                  <motion.div
+                    key="desktop-whisper"
+                    initial={reducedMotion ? false : { opacity: 0, y: -8 }}
+                    animate={{
+                      opacity: 1,
+                      y: 0,
+                      transition: {
+                        duration: reducedMotion ? 0 : 0.36,
+                        delay: reducedMotion ? 0 : 0.08,
+                        ease: ENTER_EASE,
+                      },
+                    }}
+                    exit={
+                      reducedMotion
+                        ? instantExit
+                        : { opacity: 0, y: -6, transition: { duration: 0.2, ease: EXIT_EASE } }
+                    }
+                  >
+                    <Whisper className="mt-3" />
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
-        {stage === 'arrival' ? <ArrivalStage /> : null}
+        <AnimatePresence>
+          {isDesktop && isTossChrome ? (
+            <motion.div
+              key="desktop-toss-lockup"
+              className="pointer-events-none fixed top-[32px] left-12 z-20"
+              initial={reducedMotion ? false : { opacity: 0, x: -16, y: -12 }}
+              animate={{
+                opacity: 0.9,
+                x: 0,
+                y: 0,
+                transition: { duration: reducedMotion ? 0 : 0.4, ease: ENTER_EASE },
+              }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : { opacity: 0, y: -12, transition: { duration: 0.24, ease: EXIT_EASE } }
+              }
+            >
+              <Lockup compact />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {!isDesktop && isTossChrome ? (
+            <motion.div
+              key="mobile-toss-lockup"
+              className="pointer-events-none fixed top-[18px] left-5 z-20"
+              initial={reducedMotion ? false : { opacity: 0, y: -14 }}
+              animate={{
+                opacity: 0.9,
+                y: 0,
+                transition: { duration: reducedMotion ? 0 : 0.36, ease: ENTER_EASE },
+              }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : { opacity: 0, y: -12, transition: { duration: 0.22, ease: EXIT_EASE } }
+              }
+            >
+              <Lockup compact />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {showDesktopSideChrome ? (
+            <motion.div
+              key="desktop-side-links"
+              className="pointer-events-none fixed bottom-[22px] left-16 z-20"
+              initial={reducedMotion ? false : { opacity: 0, y: 18 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                transition: {
+                  duration: reducedMotion ? 0 : 0.42,
+                  delay: reducedMotion ? 0 : 0.06,
+                  ease: ENTER_EASE,
+                },
+              }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : { opacity: 0, y: 14, transition: { duration: 0.24, ease: EXIT_EASE } }
+              }
+            >
+              <UtilityLinks />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {stage === 'arrival' ? (
+            <ArrivalStage key="arrival" reducedMotion={reducedMotion} />
+          ) : null}
+        </AnimatePresence>
 
         <AnimatePresence custom={stage}>
           {stage === 'form' ? (
@@ -302,10 +440,18 @@ export const App = () => {
             >
               {isDesktop ? (
                 <div className="paper-shadow h-full rotate-[-0.55deg]">
-                  <ApplicationSheet isDesktop onRequestFold={onRequestFold} />
+                  <ApplicationSheet
+                    isDesktop
+                    onRequestFold={onRequestFold}
+                    onRequestPractice={onRequestPractice}
+                  />
                 </div>
               ) : (
-                <ApplicationSheet isDesktop={false} onRequestFold={onRequestFold} />
+                <ApplicationSheet
+                  isDesktop={false}
+                  onRequestFold={onRequestFold}
+                  onRequestPractice={onRequestPractice}
+                />
               )}
             </motion.div>
           ) : null}
@@ -318,36 +464,99 @@ export const App = () => {
             height={height}
             isDesktop={isDesktop}
             draft={draft}
+            practice={practice}
             onComplete={onFoldComplete}
             onCancel={onFoldCancel}
           />
         ) : null}
 
-        {stage === 'throw' || stage === 'burning' ? (
-          <ThrowStage
-            layout={layout}
-            width={width}
-            height={height}
-            isDesktop={isDesktop}
-            staticRenderer={renderer === 'fallback'}
-            reducedMotion={reducedMotion}
-            engineRef={engineRef}
-            onIgnite={onIgnite}
-          />
-        ) : null}
+        <AnimatePresence>
+          {stage === 'throw' || stage === 'burning' ? (
+            <motion.div
+              key="throw-stage"
+              className="pointer-events-none fixed inset-0 z-10"
+              initial={false}
+              animate={{ opacity: 1, y: 0 }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : {
+                      opacity: 0,
+                      y: 16,
+                      transition: { duration: 0.26, ease: EXIT_EASE },
+                    }
+              }
+            >
+              <ThrowStage
+                layout={layout}
+                width={width}
+                height={height}
+                isDesktop={isDesktop}
+                staticRenderer={renderer === 'fallback'}
+                reducedMotion={reducedMotion}
+                engineRef={engineRef}
+                onIgnite={onIgnite}
+              />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
 
-        {stage === 'receipt' && isDesktop ? <ReceiptSheet isDesktop /> : null}
-        {stage === 'receipt' && !isDesktop ? (
-          <div className="relative z-10 flex min-h-dvh flex-col items-center gap-6 px-0 pt-10 pb-4">
-            <Lockup centred />
-            <ReceiptSheet isDesktop={false} />
-            <UtilityLinks className="justify-center text-[10px]" />
-          </div>
-        ) : null}
+        <AnimatePresence>
+          {stage === 'receipt' && isDesktop ? (
+            <div
+              key="desktop-receipt"
+              className="pointer-events-none fixed top-1/2 z-10 -translate-y-1/2"
+              style={{ right: 'max(32px, calc(25vw - 250px))' }}
+            >
+              <motion.div
+                className="pointer-events-auto"
+                initial={reducedMotion ? false : { opacity: 0, x: 72, y: 12, scale: 0.98 }}
+                animate={{
+                  opacity: 1,
+                  x: 0,
+                  y: 0,
+                  scale: 1,
+                  transition: { duration: reducedMotion ? 0 : 0.52, ease: ENTER_EASE },
+                }}
+                exit={
+                  reducedMotion
+                    ? instantExit
+                    : { opacity: 0, x: -40, transition: { duration: 0.28, ease: EXIT_EASE } }
+                }
+              >
+                <ReceiptSheet isDesktop />
+              </motion.div>
+            </div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {stage === 'receipt' && !isDesktop ? (
+            <motion.div
+              key="mobile-receipt"
+              className="fixed inset-0 z-10 flex flex-col items-center gap-6 overflow-y-auto px-0 pt-10 pb-4"
+              initial={reducedMotion ? false : { opacity: 0, y: 48 }}
+              animate={{
+                opacity: 1,
+                y: 0,
+                transition: { duration: reducedMotion ? 0 : 0.48, ease: ENTER_EASE },
+              }}
+              exit={
+                reducedMotion
+                  ? instantExit
+                  : { opacity: 0, y: 40, transition: { duration: 0.26, ease: EXIT_EASE } }
+              }
+            >
+              <Lockup centred />
+              <ReceiptSheet isDesktop={false} />
+              <UtilityLinks className="justify-center text-[10px]" />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
 
       <TurnstileHost />
-      <HumanCheckOverlay open={humanCheckOpen} />
+      <HumanCheckOverlay open={humanCheckOpen} reducedMotion={reducedMotion} />
     </div>
   );
 };

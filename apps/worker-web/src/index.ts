@@ -99,10 +99,11 @@ const errorResponse = (error: ApiError, headers: Record<string, string> = {}): R
 const APPLY_FIELDS: ReadonlySet<string> = new Set([
   'email',
   'company',
+  'senderRole',
   'role',
   'salaryGbp',
   'arrangement',
-  'techStack',
+  'jobSpecUrl',
   'pitch',
   'isRealJob',
   'turnstileToken',

@@ -5,7 +5,12 @@
  * `POST` and answer `303 See Other` to the status view. Every response carries strict
  * no-store / noindex / CSP headers, and no page ever shows Jason's own contact details.
  */
-import { ARRANGEMENT_LABELS, MAX_CUSTOM_REJECTION_CHARS, MAX_REQUEST_BYTES } from '@goblet/api';
+import {
+  ARRANGEMENT_LABELS,
+  MAX_CUSTOM_REJECTION_CHARS,
+  MAX_REQUEST_BYTES,
+  normalizeJobSpecUrl,
+} from '@goblet/api';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import type { AppConfig } from './config';
@@ -192,15 +197,25 @@ const TITLE_UNAVAILABLE = 'Decision link unavailable — The Goblet of Fire';
 const notProvided = '<em>Not provided</em>';
 
 const ledger = (app: ApplicationRecord): string => {
-  const techStack = app.techStack.trim();
+  const senderRole = app.senderRole.trim();
+  const jobSpecUrl = app.jobSpecUrl.trim();
+  let jobSpecHtml = notProvided;
+  const canonicalJobSpecUrl = jobSpecUrl === '' ? null : normalizeJobSpecUrl(jobSpecUrl);
+  if (canonicalJobSpecUrl !== null) {
+    const safeUrl = escapeHtml(canonicalJobSpecUrl);
+    jobSpecHtml = `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" style="overflow-wrap:anywhere">${safeUrl}</a>`;
+  } else if (jobSpecUrl !== '') {
+    jobSpecHtml = `<span style="overflow-wrap:anywhere">${escapeHtml(jobSpecUrl)}</span>`;
+  }
   return `<section aria-label="Application">
 <table class="kv">
-<tr><th scope="row">Role</th><td>${escapeHtml(app.role)}</td></tr>
+<tr><th scope="row">Role offered</th><td>${escapeHtml(app.role)}</td></tr>
 <tr><th scope="row">Company</th><td>${escapeHtml(app.company)}</td></tr>
+<tr><th scope="row">Sender role</th><td>${senderRole === '' ? notProvided : escapeHtml(senderRole)}</td></tr>
 <tr><th scope="row">Applicant email</th><td>${escapeHtml(app.applicantEmail)}</td></tr>
 <tr><th scope="row">Annual salary</th><td>£${formatSalaryDigits(app.salaryGbp)} / year</td></tr>
 <tr><th scope="row">Arrangement</th><td>${escapeHtml(ARRANGEMENT_LABELS[app.arrangement])}</td></tr>
-<tr><th scope="row">Tech stack</th><td>${techStack === '' ? notProvided : escapeHtml(techStack)}</td></tr>
+<tr><th scope="row">Job spec</th><td>${jobSpecHtml}</td></tr>
 <tr><th scope="row">Submitted</th><td>${formatLondonDate(app.createdAtMs)}</td></tr>
 </table>
 <div class="lbl" style="margin-top:20px">${escapeHtml(PITCH_LABEL)}</div>
@@ -216,7 +231,7 @@ const compactSummary = (app: ApplicationRecord, showNote: boolean): string => {
       ? `<tr><th scope="row">Note sent</th><td>${escapeHtmlMultiline(note)}</td></tr>`
       : '';
   return `<table class="kv">
-<tr><th scope="row">Role</th><td>${escapeHtml(app.role)}</td></tr>
+<tr><th scope="row">Role offered</th><td>${escapeHtml(app.role)}</td></tr>
 <tr><th scope="row">Company</th><td>${escapeHtml(app.company)}</td></tr>
 <tr><th scope="row">Applicant email</th><td>${escapeHtml(app.applicantEmail)}</td></tr>
 <tr><th scope="row">Submitted</th><td>${formatLondonDate(app.createdAtMs)}</td></tr>

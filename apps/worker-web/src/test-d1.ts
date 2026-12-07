@@ -3,11 +3,16 @@
  * of `D1Database` the Worker uses. `batch()` runs inside `BEGIN IMMEDIATE … COMMIT` (rolled back
  * on error), matching D1's transactional batch semantics. Applies the real migration file.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-const MIGRATION_PATH = fileURLToPath(new URL('../migrations/0001_init.sql', import.meta.url).href);
+const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations', import.meta.url).href);
+const MIGRATION_PATHS = readdirSync(MIGRATIONS_DIR)
+  .filter(name => name.endsWith('.sql'))
+  .sort()
+  .map(name => join(MIGRATIONS_DIR, name));
 
 type BindValue = string | number | null;
 
@@ -28,7 +33,9 @@ export class TestD1 {
   constructor() {
     this.sqlite = new DatabaseSync(':memory:');
     this.sqlite.exec('PRAGMA foreign_keys = ON;');
-    this.sqlite.exec(readFileSync(MIGRATION_PATH, 'utf8'));
+    for (const migrationPath of MIGRATION_PATHS) {
+      this.sqlite.exec(readFileSync(migrationPath, 'utf8'));
+    }
   }
 
   prepare(sql: string): TestStatement {

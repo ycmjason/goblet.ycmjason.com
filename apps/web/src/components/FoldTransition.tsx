@@ -18,6 +18,7 @@ type Props = {
   readonly height: number;
   readonly isDesktop: boolean;
   readonly draft: Draft;
+  readonly practice?: boolean;
   readonly onComplete: () => void;
   readonly onCancel: () => void;
 };
@@ -60,6 +61,7 @@ export const FoldTransition = ({
   height,
   isDesktop,
   draft,
+  practice = false,
   onComplete,
   onCancel,
 }: Props) => {
@@ -207,7 +209,15 @@ export const FoldTransition = ({
     targetRest.y,
   ]);
 
-  const arrangementLabel = draft.arrangement === '' ? '' : ARRANGEMENT_LABELS[draft.arrangement];
+  const arrangementLabel =
+    practice || draft.arrangement === '' ? '' : ARRANGEMENT_LABELS[draft.arrangement];
+  const emailLine = practice ? '' : clipLine(draft.email, 32);
+  const companyLine = practice ? '' : clipLine(draft.company, 20);
+  const senderRoleLine = practice ? '' : clipLine(draft.senderRole, 18);
+  const roleLine = practice ? '' : clipLine(draft.role, 30);
+  const salaryLine =
+    !practice && draft.salaryRaw.trim().length > 0 ? `£${clipLine(draft.salaryRaw, 18)}` : '';
+  const pitchLine = practice ? '' : clipLine(draft.pitch, 42);
 
   return (
     <div
@@ -251,25 +261,47 @@ export const FoldTransition = ({
               borderBottom: '1px solid rgba(31,25,20,0.1)',
             }}
           >
-            <div className="flex items-baseline justify-between">
-              <span className="sheet-title text-[10px] tracking-[0.28em]">{FORM.heading}</span>
-              <span className="smallcaps text-[8px]">{todayLabel()}</span>
-            </div>
-            <div className="rule-double mt-2 mb-3" />
-            <div className="flex flex-col gap-2.5 text-[11px]">
-              <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
-                <div className="smallcaps text-[7.5px]">{FORM.email.label}</div>
-                <div className="font-hand text-[13px] text-ink">{clipLine(draft.email, 32)}</div>
+            {practice ? (
+              <div className="mt-2 flex flex-col gap-5">
+                <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
               </div>
-              <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
-                <div className="smallcaps text-[7.5px]">{FORM.company.label}</div>
-                <div className="font-hand text-[13px] text-ink">{clipLine(draft.company, 30)}</div>
-              </div>
-              <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
-                <div className="smallcaps text-[7.5px]">{FORM.role.label}</div>
-                <div className="font-hand text-[13px] text-ink">{clipLine(draft.role, 30)}</div>
-              </div>
-            </div>
+            ) : (
+              <>
+                <div className="flex items-baseline justify-between">
+                  <span className="sheet-title text-[10px] tracking-[0.28em]">{FORM.heading}</span>
+                  <span className="smallcaps text-[8px]">{todayLabel()}</span>
+                </div>
+                <div className="rule-double mt-2 mb-3" />
+                <div className="flex flex-col gap-2.5 text-[11px]">
+                  <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
+                    <div className="smallcaps text-[7.5px]">{FORM.email.label}</div>
+                    <div className="min-h-[18px] font-hand text-[13px] text-ink">{emailLine}</div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3">
+                    <div className="min-w-0 border-b border-[rgba(31,25,20,0.3)] pb-0.5">
+                      <div className="smallcaps text-[7.5px]">{FORM.company.label}</div>
+                      <div className="min-h-[18px] truncate font-hand text-[13px] text-ink">
+                        {companyLine}
+                      </div>
+                    </div>
+                    <div className="min-w-0 border-b border-[rgba(31,25,20,0.3)] pb-0.5">
+                      <div className="smallcaps text-[7.5px]">{FORM.senderRole.label}</div>
+                      <div className="min-h-[18px] truncate font-hand text-[13px] text-ink">
+                        {senderRoleLine}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
+                    <div className="smallcaps text-[7.5px]">{FORM.role.label}</div>
+                    <div className="min-h-[18px] font-hand text-[13px] text-ink">{roleLine}</div>
+                  </div>
+                </div>
+              </>
+            )}
             <div
               ref={topShadowRef}
               className="pointer-events-none absolute inset-0"
@@ -319,28 +351,38 @@ export const FoldTransition = ({
                 WebkitBackfaceVisibility: 'hidden',
               }}
             >
-              <div className="flex flex-col gap-2.5 text-[11px]">
-                <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
-                  <div className="smallcaps text-[7.5px]">{FORM.salary.label}</div>
-                  <div className="font-hand text-[13px] text-ink">
-                    {draft.salaryRaw.trim().length > 0 ? `£${clipLine(draft.salaryRaw, 18)}` : ''}
+              {practice ? (
+                <div className="mt-2 flex flex-col gap-5">
+                  <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                  <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                  <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                  <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                  <div className="h-3 border-b border-[rgba(31,25,20,0.12)]" />
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5 text-[11px]">
+                  <div className="border-b border-[rgba(31,25,20,0.3)] pb-0.5">
+                    <div className="smallcaps text-[7.5px]">{FORM.salary.label}</div>
+                    <div className="min-h-[18px] font-hand text-[13px] text-ink">{salaryLine}</div>
                   </div>
-                </div>
-                <div className="border-b border-[rgba(31,25,20,0.22)] pb-1">
-                  <div className="smallcaps text-[7.5px]">{FORM.arrangement.legend}</div>
-                  <div className="text-[11px] text-ink italic">{arrangementLabel}</div>
-                </div>
-                <div>
-                  <div className="smallcaps text-[7.5px]">{FORM.pitch.label}</div>
-                  <div className="mt-1 space-y-2.5">
-                    <div className="border-b border-[rgba(31,25,20,0.2)] font-hand text-[11px] text-ink">
-                      {clipLine(draft.pitch, 42)}
+                  <div className="border-b border-[rgba(31,25,20,0.22)] pb-1">
+                    <div className="smallcaps text-[7.5px]">{FORM.arrangement.legend}</div>
+                    <div className="min-h-[16px] text-[11px] text-ink italic">
+                      {arrangementLabel}
                     </div>
-                    <div className="h-2.5 border-b border-[rgba(31,25,20,0.16)]" />
-                    <div className="h-2.5 border-b border-[rgba(31,25,20,0.16)]" />
+                  </div>
+                  <div>
+                    <div className="smallcaps text-[7.5px]">{FORM.pitch.label}</div>
+                    <div className="mt-1 space-y-2.5">
+                      <div className="min-h-[16px] border-b border-[rgba(31,25,20,0.2)] font-hand text-[11px] text-ink">
+                        {pitchLine}
+                      </div>
+                      <div className="h-2.5 border-b border-[rgba(31,25,20,0.16)]" />
+                      <div className="h-2.5 border-b border-[rgba(31,25,20,0.16)]" />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Back face of bottom half: cream cotton rag with faint reversed ink bleed-through */}
@@ -449,7 +491,7 @@ export const FoldTransition = ({
                 WebkitBackfaceVisibility: 'hidden',
               }}
             >
-              <FoldedPaper role={draft.role} />
+              <FoldedPaper role={practice ? '' : draft.role} />
             </div>
           </div>
         </div>

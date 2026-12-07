@@ -1,6 +1,6 @@
 /**
  * D1 repository: atomic application intake with quotas, decision commits, resend nonces, outbox
- * rows, and the single-row global send lease. Schema: `migrations/0001_init.sql`.
+ * rows, and the single-row global send lease. Schema: `migrations/*.sql`.
  */
 import {
   type ApplyRequest,
@@ -46,11 +46,12 @@ interface ApplicationRow {
   readonly created_at_ms: number;
   readonly applicant_email: string;
   readonly company: string;
+  readonly sender_role: string;
   readonly role: string;
   readonly role_safe_applicant: string | null;
   readonly salary_gbp: number;
   readonly arrangement: Arrangement;
-  readonly tech_stack: string;
+  readonly job_spec_url: string;
   readonly pitch: string;
   readonly is_real_job: number;
   readonly outcome: ApplicationOutcome;
@@ -99,11 +100,12 @@ export const toApplication = (row: ApplicationRow): ApplicationRecord => ({
   createdAtMs: row.created_at_ms,
   applicantEmail: row.applicant_email,
   company: row.company,
+  senderRole: row.sender_role,
   role: row.role,
   roleSafeApplicant: row.role_safe_applicant,
   salaryGbp: row.salary_gbp,
   arrangement: row.arrangement,
-  techStack: row.tech_stack,
+  jobSpecUrl: row.job_spec_url,
   pitch: row.pitch,
   isRealJob: row.is_real_job === 1,
   outcome: row.outcome,
@@ -128,8 +130,8 @@ const toOutbox = (row: OutboxRow): OutboxRecord => ({
   providerMessageId: row.provider_message_id,
 });
 
-const APPLICATION_COLUMNS = `id, short_id, submission_id, created_at_ms, applicant_email, company, role,
-  role_safe_applicant, salary_gbp, arrangement, tech_stack, pitch, is_real_job, outcome,
+const APPLICATION_COLUMNS = `id, short_id, submission_id, created_at_ms, applicant_email, company, sender_role, role,
+  role_safe_applicant, salary_gbp, arrangement, job_spec_url, pitch, is_real_job, outcome,
   rejection_reasons_json, decision_token_expires_at_ms, decided_at_ms, custom_rejection_reason`;
 
 const OUTBOX_COLUMNS = `id, application_id, kind, status, attempts, created_at_ms, next_attempt_at_ms,
@@ -191,10 +193,11 @@ interface SubmissionFingerprintRow {
   readonly applicant_email: string;
   readonly applicant_email_canonical: string;
   readonly company: string;
+  readonly sender_role: string;
   readonly role: string;
   readonly salary_gbp: number;
   readonly arrangement: string;
-  readonly tech_stack: string;
+  readonly job_spec_url: string;
   readonly pitch: string;
   readonly is_real_job: number;
 }
@@ -203,8 +206,8 @@ const findBySubmissionId = (db: D1Database, submissionId: string) =>
   d1('findBySubmissionId', () =>
     db
       .prepare(
-        `SELECT applicant_email, applicant_email_canonical, company, role, salary_gbp,
-          arrangement, tech_stack, pitch, is_real_job
+        `SELECT applicant_email, applicant_email_canonical, company, sender_role, role, salary_gbp,
+          arrangement, job_spec_url, pitch, is_real_job
         FROM applications WHERE submission_id = ?`,
       )
       .bind(submissionId)
@@ -215,10 +218,11 @@ const findBySubmissionId = (db: D1Database, submissionId: string) =>
 export const isSameSubmission = (row: SubmissionFingerprintRow, request: ApplyRequest): boolean =>
   row.applicant_email_canonical === canonicalizeEmailForQuota(request.email) &&
   row.company === request.company &&
+  row.sender_role === request.senderRole &&
   row.role === request.role &&
   row.salary_gbp === request.salaryGbp &&
   row.arrangement === request.arrangement &&
-  row.tech_stack === (request.techStack ?? '') &&
+  row.job_spec_url === (request.jobSpecUrl ?? '') &&
   row.pitch === request.pitch &&
   row.is_real_job === (request.isRealJob ? 1 : 0);
 
@@ -294,11 +298,11 @@ export const submitApplicationAtomic = (
       .prepare(
         `INSERT INTO applications (
           id, short_id, submission_id, created_at_ms, applicant_email, applicant_email_canonical,
-          company, role, role_safe_applicant, salary_gbp, arrangement, tech_stack, pitch,
-          is_real_job, outcome, rejection_reasons_json, decision_token_hash,
+          company, sender_role, role, role_safe_applicant, salary_gbp, arrangement, job_spec_url,
+          pitch, is_real_job, outcome, rejection_reasons_json, decision_token_hash,
           decision_token_expires_at_ms, ip_hash
         )
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE
           (SELECT COUNT(*) FROM applications WHERE applicant_email_canonical = ? AND created_at_ms > ?) < ?
           AND (SELECT COUNT(*) FROM applications WHERE applicant_email_canonical = ? AND created_at_ms > ?) < ?
@@ -313,11 +317,12 @@ export const submitApplicationAtomic = (
         request.email,
         canonicalEmail,
         request.company,
+        request.senderRole,
         request.role,
         roleSafeApplicant,
         request.salaryGbp,
         request.arrangement,
-        request.techStack ?? '',
+        request.jobSpecUrl ?? '',
         request.pitch,
         request.isRealJob ? 1 : 0,
         qualification.outcome,
@@ -377,11 +382,12 @@ export const submitApplicationAtomic = (
       createdAtMs: nowMs,
       applicantEmail: request.email,
       company: request.company,
+      senderRole: request.senderRole,
       role: request.role,
       roleSafeApplicant,
       salaryGbp: request.salaryGbp,
       arrangement: request.arrangement,
-      techStack: request.techStack ?? '',
+      jobSpecUrl: request.jobSpecUrl ?? '',
       pitch: request.pitch,
       isRealJob: request.isRealJob,
       outcome: qualification.outcome,

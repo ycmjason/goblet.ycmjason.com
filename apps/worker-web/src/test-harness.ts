@@ -219,10 +219,11 @@ export interface ApplyBody {
   submissionId: string;
   email: string;
   company: string;
+  senderRole: string;
   role: string;
   salaryGbp: number;
   arrangement: 'remote' | 'hybrid' | 'onsite';
-  techStack?: string;
+  jobSpecUrl?: string;
   pitch: string;
   isRealJob: boolean;
   turnstileToken: string;
@@ -232,10 +233,11 @@ export const applyBody = (overrides: Partial<ApplyBody> = {}): ApplyBody => ({
   submissionId: crypto.randomUUID(),
   email: 'sarah@hogwarts.example',
   company: 'Hogwarts School',
+  senderRole: 'Founder / Co-founder',
   role: 'Head of Defence Against the Dark Arts',
   salaryGbp: 200_000,
   arrangement: 'remote',
-  techStack: 'TypeScript, Effect',
+  jobSpecUrl: 'https://hogwarts.example/careers/defence',
   pitch: 'We need someone who can hold a room and rebuild our owl-post booking system.',
   isRealJob: true,
   turnstileToken: 'XXXX.DUMMY.TOKEN.XXXX',

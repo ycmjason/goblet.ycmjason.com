@@ -1,13 +1,13 @@
 /**
  * Branded 600px HTML + exact plaintext email templates (variants `#1`–`#6b`).
  *
- * Copy is verbatim from the final copy reference. Applicant emails never echo company, tech
- * stack, pitch, salary, or any threshold; their subjects start with `OWL_PREFIX` (`🦉 `) followed
+ * Copy is verbatim from the final copy reference. Applicant emails never echo company, sender
+ * role, job spec link, pitch, salary, or any threshold; their subjects start with `OWL_PREFIX` (`🦉 `) followed
  * by fixed 7-bit ASCII. Contact details appear only in `#5`. Owner emails (`#4a–c`) carry
  * `OWL_PREFIX`, an ASCII-sanitised role/company, and `[#shortId]` in the subject so Gmail never
  * threads distinct applications together. HTML `<title>` and all email bodies stay emoji-free.
  */
-import { ARRANGEMENT_LABELS, sanitizeAsciiForSubject } from '@goblet/api';
+import { ARRANGEMENT_LABELS, normalizeJobSpecUrl, sanitizeAsciiForSubject } from '@goblet/api';
 import {
   escapeHtml,
   escapeHtmlMultiline,
@@ -509,7 +509,8 @@ export const renderOwnerEmail = (app: ApplicationRecord, ctx: OwnerEmailContext)
   const submitted = formatLondonDate(app.createdAtMs);
   const salary = `£${formatSalaryDigits(app.salaryGbp)} / year`;
   const arrangement = ARRANGEMENT_LABELS[app.arrangement];
-  const techStack = app.techStack.trim();
+  const senderRole = app.senderRole.trim();
+  const jobSpecUrl = app.jobSpecUrl.trim();
   const roleOmitted = app.roleSafeApplicant === null;
 
   let variant: EmailVariant;
@@ -556,15 +557,25 @@ export const renderOwnerEmail = (app: ApplicationRecord, ctx: OwnerEmailContext)
 
   const salaryHtml = `<strong>${escapeHtml(salary)}</strong>${salaryCue === null ? '' : cueHtml(salaryCue)}`;
   const arrangementHtml = `<strong>${escapeHtml(arrangement)}</strong>${arrangementCue === null ? '' : cueHtml(arrangementCue)}`;
+  const senderRoleHtml = senderRole === '' ? notProvidedHtml : escapeHtml(senderRole);
+  let jobSpecHtml = notProvidedHtml;
+  const canonicalJobSpecUrl = jobSpecUrl === '' ? null : normalizeJobSpecUrl(jobSpecUrl);
+  if (canonicalJobSpecUrl !== null) {
+    const safeUrl = escapeHtml(canonicalJobSpecUrl);
+    jobSpecHtml = `<a href="${safeUrl}" style="color:${C.wet};text-decoration:underline;word-break:break-all;">${safeUrl}</a>`;
+  } else if (jobSpecUrl !== '') {
+    jobSpecHtml = `<span style="word-break:break-all;">${escapeHtml(jobSpecUrl)}</span>`;
+  }
   const omittedRow = roleOmitted
     ? `<tr><td colspan="2" valign="top" style="padding:7px 0;border-top:1px solid #e2dac7;font-family:${F};font-size:14px;line-height:1.45;color:${C.ink};"><span style="display:block;font-family:${F};font-size:10px;letter-spacing:1.6px;text-transform:uppercase;color:${C.faded};">Applicant email note</span>Role text was omitted from the applicant email (flagged pattern).</td></tr>`
     : '';
 
   const ledger = `
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;border-top:1px solid #d5ccb8;border-bottom:1px solid #d5ccb8;">
-  <tr>${ledgerCell('From', `<span style="color:${C.wet};">${escapeHtml(app.applicantEmail)}</span>`, 'left', false)}${ledgerCell('Submitted', escapeHtml(submitted), 'right', false)}</tr>
+  <tr>${ledgerCell('From', `<span style="color:${C.wet};">${escapeHtml(app.applicantEmail)}</span>`, 'left', false)}${ledgerCell('Sender role', senderRoleHtml, 'right', false)}</tr>
   <tr>${ledgerCell('Annual salary', salaryHtml, 'left', false)}${ledgerCell('Arrangement', arrangementHtml, 'right', false)}</tr>
-  <tr>${ledgerCell('Tech stack', techStack === '' ? notProvidedHtml : escapeHtml(techStack), 'left', true)}${ledgerCell('Real job · Status', escapeHtml(status), 'right', true)}</tr>
+  <tr>${ledgerCell('Job spec', jobSpecHtml, 'left', false)}${ledgerCell('Submitted', escapeHtml(submitted), 'right', false)}</tr>
+  <tr><td colspan="2" valign="top" style="padding:7px 0;font-family:${F};font-size:14px;line-height:1.45;color:${C.ink};"><span style="display:block;font-family:${F};font-size:10px;letter-spacing:1.6px;text-transform:uppercase;color:${C.faded};">Real job · Status</span>${escapeHtml(status)}</td></tr>
   ${omittedRow}
 </table>`;
 
@@ -611,10 +622,11 @@ export const renderOwnerEmail = (app: ApplicationRecord, ctx: OwnerEmailContext)
 
   const ledgerLines = [
     `${padLabel('From:')}${app.applicantEmail}`,
+    `${padLabel('Sender role:')}${senderRole === '' ? 'Not provided' : senderRole}`,
     `${padLabel('Submitted:')}${submitted}`,
     `${padLabel('Annual salary:')}${salary}${salaryCue === null ? '' : ` (${salaryCue})`}`,
     `${padLabel('Arrangement:')}${arrangement}${arrangementCue === null ? '' : ` (${arrangementCue})`}`,
-    `${padLabel('Tech stack:')}${techStack === '' ? 'Not provided' : techStack}`,
+    `${padLabel('Job spec:')}${jobSpecUrl === '' ? 'Not provided' : jobSpecUrl}`,
     `${padLabel('Real job / Status:')}${status}`,
     ...(roleOmitted
       ? [

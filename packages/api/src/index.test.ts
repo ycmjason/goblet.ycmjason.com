@@ -5,7 +5,9 @@ import {
   canonicalizeEmailForQuota,
   formatGbp,
   isValidEmail,
+  isValidJobSpecUrl,
   MAX_SALARY_GBP,
+  normalizeJobSpecUrl,
   parseSalaryInput,
   sanitizeAsciiForSubject,
   sanitizeRoleForApplicantEmail,
@@ -99,6 +101,20 @@ describe('formatGbp & isValidEmail', () => {
     expect(isValidEmail('missing-tld@localhost')).toBe(false);
     expect(isValidEmail('a..b@bad..com')).toBe(false);
   });
+  it('validates and canonicalises job spec links strictly', () => {
+    expect(isValidJobSpecUrl('https://hogwarts.ac.uk/careers/defence?ref=owl')).toBe(true);
+    expect(isValidJobSpecUrl('http://jobs.example.com/123')).toBe(true);
+    expect(normalizeJobSpecUrl('https://аpple.com/job')).toBe('https://xn--pple-43d.com/job');
+    expect(isValidJobSpecUrl('https:a.b/c')).toBe(false);
+    expect(isValidJobSpecUrl('https:/a.b/../x')).toBe(false);
+    expect(isValidJobSpecUrl('\nhttps://jobs.example.com/job')).toBe(false);
+    expect(isValidJobSpecUrl('javascript:alert(1)')).toBe(false);
+    expect(isValidJobSpecUrl('data:text/html,hi')).toBe(false);
+    expect(isValidJobSpecUrl('https://user:pass@evil.example/job')).toBe(false);
+    expect(isValidJobSpecUrl('https://localhost/job')).toBe(false);
+    expect(isValidJobSpecUrl('not a url')).toBe(false);
+    expect(isValidJobSpecUrl('')).toBe(false);
+  });
 });
 
 describe('ApplyRequestSchema', () => {
@@ -109,6 +125,7 @@ describe('ApplyRequestSchema', () => {
       submissionId: '550e8400-e29b-41d4-a716-446655440000',
       email: 'sarah@hogwarts.ac.uk',
       company: 'Hogwarts School',
+      senderRole: 'Founder / Co-founder',
       role: 'Head of Defence Against the Dark Arts',
       salaryGbp: 95_000,
       arrangement: 'remote',
@@ -117,15 +134,17 @@ describe('ApplyRequestSchema', () => {
       turnstileToken: 'test-token-123',
     });
     expect(parsed.salaryGbp).toBe(95_000);
-    expect(parsed.techStack).toBeUndefined();
+    expect(parsed.senderRole).toBe('Founder / Co-founder');
+    expect(parsed.jobSpecUrl).toBeUndefined();
   });
 
-  it('rejects control characters, non-integer salaries, and oversized pitches', () => {
+  it('rejects control characters, missing senderRole, bad jobSpecUrl, non-integer salaries, and oversized pitches', () => {
     expect(() =>
       decode({
         submissionId: '550e8400-e29b-41d4-a716-446655440000',
         email: 'sarah@hogwarts.ac.uk',
         company: 'Hogwarts\nBcc: bad@example.com',
+        senderRole: 'CEO',
         role: 'Wizard',
         salaryGbp: 95_000,
         arrangement: 'remote',
@@ -140,6 +159,38 @@ describe('ApplyRequestSchema', () => {
         submissionId: '550e8400-e29b-41d4-a716-446655440000',
         email: 'sarah@hogwarts.ac.uk',
         company: 'Hogwarts',
+        senderRole: '   ',
+        role: 'Wizard',
+        salaryGbp: 95_000,
+        arrangement: 'remote',
+        pitch: 'Great role.',
+        isRealJob: true,
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'sarah@hogwarts.ac.uk',
+        company: 'Hogwarts',
+        senderRole: 'Internal recruiter',
+        role: 'Wizard',
+        salaryGbp: 95_000,
+        arrangement: 'remote',
+        jobSpecUrl: 'javascript:alert(1)',
+        pitch: 'Great role.',
+        isRealJob: true,
+        turnstileToken: 'tok',
+      }),
+    ).toThrow();
+
+    expect(() =>
+      decode({
+        submissionId: '550e8400-e29b-41d4-a716-446655440000',
+        email: 'sarah@hogwarts.ac.uk',
+        company: 'Hogwarts',
+        senderRole: 'CEO',
         role: 'Wizard',
         salaryGbp: 95_000.5,
         arrangement: 'remote',
@@ -154,6 +205,7 @@ describe('ApplyRequestSchema', () => {
         submissionId: '550e8400-e29b-41d4-a716-446655440000',
         email: 'sarah@hogwarts.ac.uk',
         company: 'Hogwarts',
+        senderRole: 'CEO',
         role: 'Wizard',
         salaryGbp: 95_000,
         arrangement: 'remote',

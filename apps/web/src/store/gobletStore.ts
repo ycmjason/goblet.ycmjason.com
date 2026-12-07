@@ -13,7 +13,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { SubmitErrorKind } from '../copy';
 import type { Draft, FieldName } from '../lib/validation';
 import type { HallStage } from '../scene/layout';
-import type { MissLine } from '../scene/resolveThrow';
+import type { MissFeedback } from '../scene/resolveThrow';
 
 export type Stage = HallStage;
 
@@ -29,8 +29,8 @@ export type GobletState = {
   readonly practiceStreak: number;
   readonly lastPracticeLine: string | undefined;
   readonly missCount: number;
-  readonly lastMissLine: string | undefined;
-  readonly lastMissIndex: number | undefined;
+  readonly lastMiss: MissFeedback | undefined;
+  readonly lastMissKey: string | undefined;
   readonly submitError: SubmitErrorKind | undefined;
   readonly serverFieldError: ServerFieldError | undefined;
   readonly receiptEmail: string | undefined;
@@ -41,13 +41,14 @@ export type GobletState = {
   readonly setField: <K extends EditableField>(field: K, value: Draft[K]) => void;
   readonly setStage: (stage: Stage) => void;
   readonly startPractice: () => void;
+  readonly beginPracticeFolding: () => void;
   readonly exitPractice: (nextStage: 'arrival' | 'form') => void;
   readonly recordPracticeHit: (line: string) => void;
   readonly beginFolding: () => void;
   readonly fold: () => void;
   readonly unfold: (focus?: FieldName) => void;
   readonly clearPendingFocus: () => void;
-  readonly recordMiss: (miss: MissLine) => void;
+  readonly recordMiss: (miss: MissFeedback) => void;
   readonly beginBurning: () => void;
   readonly submitSucceeded: (email: string) => void;
   readonly submitFailed: (kind: SubmitErrorKind, fieldError?: ServerFieldError) => void;
@@ -75,10 +76,11 @@ const randomUuid = (): string => {
 export const blankDraft = (): Draft => ({
   email: '',
   company: '',
+  senderRole: '',
   role: '',
   salaryRaw: '',
   arrangement: '',
-  techStack: '',
+  jobSpecUrl: '',
   pitch: '',
   isRealJob: false,
   submissionId: randomUuid(),
@@ -135,13 +137,15 @@ export const restoreDraft = (value: unknown): Draft | undefined => {
     return undefined;
   }
   const record = value as Record<string, unknown>;
-  const { email, company, role, salaryRaw, techStack, pitch, isRealJob, arrangement } = record;
+  const { email, company, senderRole, role, salaryRaw, jobSpecUrl, pitch, isRealJob, arrangement } =
+    record;
   if (
     typeof email !== 'string' ||
     typeof company !== 'string' ||
+    (senderRole !== undefined && typeof senderRole !== 'string') ||
     typeof role !== 'string' ||
     typeof salaryRaw !== 'string' ||
-    typeof techStack !== 'string' ||
+    (jobSpecUrl !== undefined && typeof jobSpecUrl !== 'string') ||
     typeof pitch !== 'string' ||
     typeof isRealJob !== 'boolean' ||
     !ARRANGEMENTS.includes(arrangement)
@@ -151,9 +155,10 @@ export const restoreDraft = (value: unknown): Draft | undefined => {
   return {
     email,
     company,
+    senderRole: senderRole ?? '',
     role,
     salaryRaw,
-    techStack,
+    jobSpecUrl: jobSpecUrl ?? '',
     pitch,
     isRealJob,
     arrangement: arrangement as Draft['arrangement'],
@@ -163,8 +168,8 @@ export const restoreDraft = (value: unknown): Draft | undefined => {
 
 const resetThrowState = {
   missCount: 0,
-  lastMissLine: undefined,
-  lastMissIndex: undefined,
+  lastMiss: undefined,
+  lastMissKey: undefined,
   practiceHits: 0,
   practiceStreak: 0,
   lastPracticeLine: undefined,
@@ -208,6 +213,13 @@ export const createGobletStore = (
             submitError: undefined,
             ...resetThrowState,
           }),
+        beginPracticeFolding: () =>
+          set({
+            practice: true,
+            stage: 'folding',
+            submitError: undefined,
+            ...resetThrowState,
+          }),
         exitPractice: nextStage =>
           set({
             practice: false,
@@ -219,7 +231,7 @@ export const createGobletStore = (
             practiceHits: state.practiceHits + 1,
             practiceStreak: state.practiceStreak + 1,
             lastPracticeLine: line,
-            lastMissLine: undefined,
+            lastMiss: undefined,
           })),
         beginFolding: () =>
           set({
@@ -244,8 +256,8 @@ export const createGobletStore = (
         recordMiss: miss =>
           set(state => ({
             missCount: state.missCount + 1,
-            lastMissLine: miss.line,
-            lastMissIndex: miss.index,
+            lastMiss: miss,
+            lastMissKey: miss.key,
             practiceStreak: 0,
             lastPracticeLine: undefined,
           })),
@@ -291,7 +303,7 @@ export const createGobletStore = (
       }),
       {
         name: DRAFT_STORAGE_KEY,
-        version: 2,
+        version: 3,
         storage: createJSONStorage(() => storage),
         partialize: state => ({
           draft: state.draft,

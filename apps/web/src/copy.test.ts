@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   BURNING,
+  DIRECTIONAL_TAGS,
   FORM,
   HALL,
   HUMAN_CHECK,
-  MISS_LINES,
+  MISS_GRILL_TIERS,
   PRACTICE,
+  PRACTICE_HIT_STAMPS,
   RECEIPT,
+  SENDER_ROLE_OPTIONS,
   SUBMIT_ERRORS,
   THROW,
 } from './copy';
@@ -38,13 +41,63 @@ describe('rate-limit copy', () => {
 });
 
 describe('public web copy invariants', () => {
-  it('stays emoji-free, never says "slip", and omits arrival text hints', () => {
+  it('defines 12 sequential miss grill tiers with two distinct lines each', () => {
+    expect(MISS_GRILL_TIERS).toHaveLength(12);
+    MISS_GRILL_TIERS.forEach((entry, index) => {
+      expect(entry.tier).toBe(index + 1);
+      expect(entry.rank.length).toBeGreaterThan(0);
+      expect(entry.lines).toHaveLength(2);
+      expect(entry.lines[0]).not.toBe(entry.lines[1]);
+    });
+  });
+
+  it('formats screen-reader throw announcements naturally in sentence case with metres', () => {
+    expect(
+      THROW.missAnnouncement(
+        'Whisker close',
+        DIRECTIONAL_TAGS.grazed,
+        '0.1m',
+        1,
+        MISS_GRILL_TIERS[0].lines[0],
+      ),
+    ).toBe(
+      `Whisker close, lip graze, 0.1 metres off, tier 1 of 12. ${MISS_GRILL_TIERS[0].lines[0]} Application returned and ready to throw again.`,
+    );
+    expect(
+      PRACTICE.missAnnouncement(
+        'Into Hogsmeade',
+        DIRECTIONAL_TAGS['miss-far'],
+        '1.0m',
+        12,
+        MISS_GRILL_TIERS[11].lines[0],
+      ),
+    ).toBe(
+      `Into Hogsmeade, over by 1.0 metre, tier 12 of 12. ${MISS_GRILL_TIERS[11].lines[0]} Paper returned and ready to throw again.`,
+    );
+    expect(PRACTICE.hitAnnouncement(PRACTICE.hitLines[0], 1, 1)).toBe(
+      `Landed. ${PRACTICE.hitLines[0]} Total: 1. Fresh paper ready.`,
+    );
+    expect(PRACTICE.hitAnnouncement(PRACTICE.hitLines[1], 2, 2)).toBe(
+      `Double. ${PRACTICE.hitLines[1]} 2 landed, 2 in a row. Fresh paper ready.`,
+    );
+  });
+
+  it('stays emoji-free, never says "slip", capitalises Goblet, and omits arrival text hints', () => {
     const all = collectStrings([
       HALL,
       FORM,
+      SENDER_ROLE_OPTIONS,
       THROW,
+      DIRECTIONAL_TAGS,
+      MISS_GRILL_TIERS,
       PRACTICE,
-      MISS_LINES,
+      PRACTICE_HIT_STAMPS,
+      PRACTICE.hitTag(1),
+      PRACTICE.hitTag(3),
+      PRACTICE.counter(1, 1),
+      PRACTICE.counter(3, 3),
+      THROW.missAnnouncement('SO NEAR', 'SHORT', '0.2m', 2, MISS_GRILL_TIERS[1].lines[0]),
+      PRACTICE.missAnnouncement('SO NEAR', 'SHORT', '0.2m', 2, MISS_GRILL_TIERS[1].lines[0]),
       BURNING,
       HUMAN_CHECK,
       RECEIPT,
@@ -52,6 +105,7 @@ describe('public web copy invariants', () => {
     ]).join('\n');
     expect(all).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(all).not.toMatch(/\bslip\b/i);
+    expect(all).not.toMatch(/\bgoblet\b/);
     expect(all.toLowerCase()).not.toContain('click the goblet');
   });
 });

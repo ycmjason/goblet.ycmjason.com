@@ -41,7 +41,7 @@ const fail = (failure: SubmitFailure) => {
 
 export const startSubmission = (): void => {
   const store = gobletStore.getState();
-  if (store.practice || active !== undefined || store.stage === 'burning') {
+  if (store.practice || active !== undefined || store.stage !== 'throw') {
     return;
   }
   store.beginBurning();
@@ -87,9 +87,12 @@ export const startSubmission = (): void => {
 
 /** Abandons the pending submission (only offered while waiting on the human check). */
 export const cancelSubmission = (to: 'throw' | 'form'): void => {
+  const store = gobletStore.getState();
+  if (active === undefined && store.stage !== 'burning') {
+    return;
+  }
   active?.controller.abort();
   active = undefined;
-  const store = gobletStore.getState();
   if (to === 'form') {
     store.unfold();
     return;

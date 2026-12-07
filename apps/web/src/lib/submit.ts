@@ -23,15 +23,16 @@ export const toPayload = (draft: Draft): Omit<ApplyRequest, 'turnstileToken'> | 
   if (salaryGbp === null || draft.arrangement === '') {
     return undefined;
   }
-  const techStack = draft.techStack.trim();
+  const jobSpecUrl = draft.jobSpecUrl.trim();
   return {
     submissionId: draft.submissionId,
     email: draft.email.trim(),
     company: draft.company.trim(),
+    senderRole: draft.senderRole.trim(),
     role: draft.role.trim(),
     salaryGbp,
     arrangement: draft.arrangement,
-    ...(techStack.length > 0 ? { techStack } : {}),
+    ...(jobSpecUrl.length > 0 ? { jobSpecUrl } : {}),
     pitch: draft.pitch.trim(),
     isRealJob: draft.isRealJob,
   };

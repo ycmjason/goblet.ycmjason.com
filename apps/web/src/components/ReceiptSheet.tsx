@@ -31,10 +31,9 @@ export const ReceiptSheet = ({ isDesktop }: { readonly isDesktop: boolean }) => 
       aria-labelledby="receipt-heading"
       className={
         isDesktop
-          ? 'paper-shadow fixed top-1/2 z-10 w-[500px] max-w-[42vw] -translate-y-1/2 rotate-[0.5deg]'
+          ? 'paper-shadow w-[500px] max-w-[42vw] rotate-[0.5deg]'
           : 'paper-shadow relative z-10 mx-auto w-[calc(100%-24px)] max-w-[500px]'
       }
-      style={isDesktop ? { right: 'max(32px, calc(25vw - 250px))' } : undefined}
     >
       <Deckle
         seed={63}

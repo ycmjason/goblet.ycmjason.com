@@ -94,7 +94,8 @@ describe('POST /api/apply — uniform receipt', () => {
     ['pitch', { pitch: 'An edited pitch.' }],
     ['salary', { salaryGbp: 999_999 }],
     ['real job', { isRealJob: false }],
-    ['tech stack', { techStack: undefined }],
+    ['sender role', { senderRole: 'Agency recruiter' }],
+    ['job spec link', { jobSpecUrl: undefined }],
   ])('refuses a reused submissionId with an edited %s (400, no leak)', async (_label, edit) => {
     const harness = makeHarness();
     const body = applyBody({ email: 'victim@example.com' });
@@ -126,16 +127,17 @@ describe('POST /api/apply — uniform receipt', () => {
           raced = true;
           harness.db.run(
             `INSERT INTO applications (id, short_id, submission_id, created_at_ms, applicant_email,
-              applicant_email_canonical, company, role, salary_gbp, arrangement, tech_stack, pitch,
-              is_real_job, outcome)
-            VALUES ('race-1', 'race01', ?, ?, 'racer@example.com', 'racer@example.com', ?, ?, ?, ?, ?, ?, 1, 'pending_review')`,
+              applicant_email_canonical, company, sender_role, role, salary_gbp, arrangement,
+              job_spec_url, pitch, is_real_job, outcome)
+            VALUES ('race-1', 'race01', ?, ?, 'racer@example.com', 'racer@example.com', ?, ?, ?, ?, ?, ?, ?, 1, 'pending_review')`,
             body.submissionId,
             harness.clock.now,
             body.company,
+            body.senderRole,
             body.role,
             body.salaryGbp,
             body.arrangement,
-            body.techStack ?? '',
+            body.jobSpecUrl ?? '',
             body.pitch,
           );
         }

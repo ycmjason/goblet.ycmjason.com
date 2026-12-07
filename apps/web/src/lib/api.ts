@@ -30,10 +30,11 @@ export type SubmitFailure =
 const FIELD_FOR: Partial<Record<ApplyField, FieldName>> = {
   email: 'email',
   company: 'company',
+  senderRole: 'senderRole',
   role: 'role',
   salaryGbp: 'salary',
   arrangement: 'arrangement',
-  techStack: 'techStack',
+  jobSpecUrl: 'jobSpecUrl',
   pitch: 'pitch',
 };
 

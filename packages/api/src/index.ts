@@ -19,8 +19,9 @@ export const MAX_REQUEST_BYTES = 16_384;
 
 export const MAX_EMAIL_CHARS = 254;
 export const MAX_COMPANY_CHARS = 120;
+export const MAX_SENDER_ROLE_CHARS = 80;
 export const MAX_ROLE_CHARS = 120;
-export const MAX_TECH_STACK_CHARS = 240;
+export const MAX_JOB_SPEC_URL_CHARS = 512;
 export const MAX_PITCH_CHARS = 400;
 export const MAX_SALARY_GBP = 100_000_000;
 export const MAX_TURNSTILE_TOKEN_CHARS = 4_096;
@@ -86,6 +87,52 @@ export const isValidEmail = (raw: string): boolean => {
   return EMAIL_PATTERN.test(trimmed);
 };
 
+const EXPLICIT_HTTP_PREFIX = /^https?:\/\//i;
+
+/**
+ * Validates and canonicalises an optional external job-spec link (`http://` or `https://` only,
+ * no embedded credentials, no whitespace or control characters, and a dotted hostname).
+ * Returns the canonical ASCII/punycode `URL.href`, or `null` if invalid.
+ */
+export const normalizeJobSpecUrl = (raw: string): string | null => {
+  if (containsControlChars(raw)) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_JOB_SPEC_URL_CHARS) {
+    return null;
+  }
+  if (!EXPLICIT_HTTP_PREFIX.test(trimmed) || /\s/.test(trimmed)) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return null;
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    return null;
+  }
+  const host = parsed.hostname;
+  if (
+    host.length === 0 ||
+    !host.includes('.') ||
+    host.startsWith('.') ||
+    host.endsWith('.') ||
+    host.includes('..')
+  ) {
+    return null;
+  }
+  return parsed.href;
+};
+
+/** Returns whether `raw` is a valid optional external job-spec link. */
+export const isValidJobSpecUrl = (raw: string): boolean => normalizeJobSpecUrl(raw) !== null;
+
 const replaceControlChars = (value: string, replacement: string): string => {
   let out = '';
   for (let i = 0; i < value.length; i += 1) {
@@ -134,10 +181,11 @@ export const coded = <S extends Parameters<typeof toWire>[0]>(
 export const ApplyFieldSchema = Schema.Literals([
   'email',
   'company',
+  'senderRole',
   'role',
   'salaryGbp',
   'arrangement',
-  'techStack',
+  'jobSpecUrl',
   'pitch',
   'isRealJob',
   'turnstileToken',
@@ -233,6 +281,15 @@ const hasValidEmailFormat = Schema.makeFilter<string>(isValidEmail, {
   message: 'Enter a valid email address.',
 });
 
+const hasValidOptionalJobSpecUrl = Schema.makeFilter<string>(
+  value => value === '' || isValidJobSpecUrl(value),
+  {
+    identifier: 'ValidOptionalJobSpecUrl',
+    description: 'Must be empty or a valid http(s) URL without credentials.',
+    message: 'Enter a link starting with https:// or http://.',
+  },
+);
+
 const hasNoUnsafePitchControlChars = Schema.makeFilter<string>(
   value => !containsUnsafeMultilineControlChars(value),
   {
@@ -266,6 +323,7 @@ export const ApplyRequestSchema = Schema.Struct({
     Schema.check(hasValidEmailFormat),
   ),
   company: singleLineField('Company', MAX_COMPANY_CHARS),
+  senderRole: singleLineField('Your role', MAX_SENDER_ROLE_CHARS),
   role: singleLineField('Role', MAX_ROLE_CHARS),
   salaryGbp: Schema.Int.pipe(
     Schema.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(MAX_SALARY_GBP)),
@@ -274,12 +332,12 @@ export const ApplyRequestSchema = Schema.Struct({
     }),
   ),
   arrangement: ArrangementSchema,
-  techStack: Schema.optionalKey(
+  jobSpecUrl: Schema.optionalKey(
     Schema.Trim.pipe(
       Schema.annotateEncoded({
-        description: `Optional tech stack summary (up to ${MAX_TECH_STACK_CHARS} characters).`,
+        description: `Optional link to the job specification (http/https, up to ${MAX_JOB_SPEC_URL_CHARS} characters).`,
       }),
-      Schema.check(Schema.isMaxLength(MAX_TECH_STACK_CHARS), hasNoControlChars('TechStack')),
+      Schema.check(Schema.isMaxLength(MAX_JOB_SPEC_URL_CHARS), hasValidOptionalJobSpecUrl),
     ),
   ),
   pitch: Schema.Trim.pipe(

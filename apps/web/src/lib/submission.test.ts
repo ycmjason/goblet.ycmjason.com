@@ -8,7 +8,7 @@ const refresh = vi.fn();
 vi.mock('./submit', () => ({ submitApplication }));
 vi.mock('./turnstile', () => ({ turnstile: { refresh } }));
 
-const { startSubmission } = await import('./submission');
+const { cancelSubmission, startSubmission } = await import('./submission');
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -72,5 +72,21 @@ describe('startSubmission', () => {
     expect(gobletStore.getState().practice).toBe(true);
     expect(gobletStore.getState().draft.submissionId).toBe(id);
     expect(gobletStore.getState().draft.email).toBe('head@hogwarts.example');
+  });
+
+  it('never submits outside the active throw stage and ignores late cancels after receipt', async () => {
+    gobletStore.getState().setStage('arrival');
+    startSubmission();
+    await settle();
+    expect(submitApplication).not.toHaveBeenCalled();
+
+    gobletStore.getState().setStage('throw');
+    submitApplication.mockResolvedValue({ ok: true, email: 'head@hogwarts.example' });
+    startSubmission();
+    await settle();
+    expect(gobletStore.getState().stage).toBe('receipt');
+    cancelSubmission('throw');
+    cancelSubmission('form');
+    expect(gobletStore.getState().stage).toBe('receipt');
   });
 });

@@ -22,6 +22,18 @@ export const HALL = {
   utilityGithub: 'GitHub',
 } as const;
 
+export const SENDER_ROLE_OPTIONS = [
+  'Founder / co-founder',
+  'CEO',
+  'CTO / VP of engineering',
+  'Hiring manager',
+  'Engineering manager',
+  'Internal recruiter',
+  'Agency recruiter',
+  'Head of talent / people',
+  'Engineer / team member',
+] as const;
+
 export const FORM = {
   heading: 'Application',
   email: {
@@ -30,8 +42,14 @@ export const FORM = {
     help: 'Your outcome is sent here.',
   },
   company: { label: 'Company', placeholder: 'Acme Ltd' },
+  senderRole: {
+    label: 'Your role',
+    placeholder: 'Founder, recruiter, CTO…',
+    toggleLabel: 'Show role suggestions',
+    listLabel: 'Suggested roles',
+  },
   role: {
-    label: 'Role',
+    label: 'Role offered',
     placeholder: 'Staff engineer, ramen taster, dark lord',
     help: 'Any role is welcome — real or fictional.',
   },
@@ -43,11 +61,11 @@ export const FORM = {
     suffix: '/ year',
   },
   arrangement: { legend: 'Arrangement' },
-  techStack: {
-    label: 'Tech stack',
+  jobSpecUrl: {
+    label: 'Job spec link',
     optional: 'Optional',
-    ariaLabel: 'Tech stack (optional)',
-    placeholder: 'TypeScript, React — leave blank if non-tech',
+    ariaLabel: 'Job spec link (optional)',
+    placeholder: 'https://company.com/careers/role',
   },
   pitch: {
     label: 'Why should Jason pick this job?',
@@ -69,6 +87,8 @@ export const ERRORS = {
   emailTooLong: 'Use an email address of 254 characters or fewer.',
   companyEmpty: 'Enter a company or organisation name.',
   companyTooLong: 'Keep the company name to 120 characters or fewer.',
+  senderRoleEmpty: 'Choose or enter your role.',
+  senderRoleTooLong: 'Keep your role to 80 characters or fewer.',
   roleEmpty: 'Enter the role you are offering.',
   roleTooLong: 'Keep the role name to 120 characters or fewer.',
   salaryEmpty: 'Enter an annual salary in pounds.',
@@ -78,7 +98,8 @@ export const ERRORS = {
   salaryNegative: 'Enter £1 or more.',
   salaryTooLarge: (formattedMax: string) => `Enter an amount of ${formattedMax} or less.`,
   arrangementEmpty: 'Choose a working arrangement.',
-  techStackTooLong: 'Keep the tech stack to 200 characters or fewer.',
+  jobSpecUrlInvalid: 'Enter a link starting with https:// or http://.',
+  jobSpecUrlTooLong: 'Keep the job spec link to 512 characters or fewer.',
   pitchEmpty: 'Write a short note on why Jason should pick this job.',
   pitchTooLong: (over: number) =>
     over === 1 ? 'Shorten by 1 character.' : `Shorten by ${over} characters.`,
@@ -108,6 +129,25 @@ export const pitchMilestone = (count: number, max: number): string | undefined =
   return undefined;
 };
 
+const spokenMetres = (distanceLabel: string): string => {
+  const numeric = distanceLabel.endsWith('m') ? distanceLabel.slice(0, -1) : distanceLabel;
+  return numeric === '1.0' ? '1.0 metre' : `${numeric} metres`;
+};
+
+const spokenMissPhrase = (
+  rank: string,
+  directionTag: string,
+  distanceLabel: string,
+  tier: number,
+): string => {
+  const dist = spokenMetres(distanceLabel);
+  const delta =
+    directionTag === DIRECTIONAL_TAGS.grazed
+      ? `${directionTag.toLowerCase()}, ${dist} off`
+      : `${directionTag.toLowerCase()} by ${dist}`;
+  return `${rank}, ${delta}, tier ${tier} of 12.`;
+};
+
 export const THROW = {
   parcelLabel: 'Folded application',
   hintStatic: 'Cast your application into the Goblet to submit',
@@ -116,18 +156,161 @@ export const THROW = {
   castAria: 'Cast into the flame — submit application directly',
   foldedAnnouncement:
     'Application folded. Flick it into the Goblet, or activate “Cast into the flame” to submit.',
-  missAnnouncement: (line: string) => `${line} Application returned and ready to throw again.`,
+  missAnnouncement: (
+    rank: string,
+    directionTag: string,
+    distanceLabel: string,
+    tier: number,
+    line: string,
+  ) =>
+    `${spokenMissPhrase(rank, directionTag, distanceLabel, tier)} ${line} Application returned and ready to throw again.`,
 } as const;
 
-/** The six dry miss lines, in the order of the copy spec (short, over, wide, rim, general x2). */
-export const MISS_LINES = [
-  'Short of the flame. Put a bit more conviction behind it.',
-  'Right over the top. Less enthusiasm, a little more aim.',
-  'Wide of the rim. Even cold outreach lands closer.',
-  'Off the stone lip. The Goblet remains unimpressed.',
-  'Missed. Jason is harder to reach than that.',
-  'Not quite. Ambition is no substitute for aim.',
+export const DIRECTIONAL_TAGS = {
+  grazed: 'Lip graze',
+  'miss-short': 'Short',
+  'miss-far': 'Over',
+  'miss-left': 'Wide left',
+  'miss-right': 'Wide right',
+} as const;
+
+export type MissGrillTier = {
+  readonly tier: number;
+  readonly rank: string;
+  readonly lines: readonly [string, string];
+};
+
+/**
+ * Twelve graduated distance-based grill tiers (Tier 1 gentlest near-miss -> Tier 12 wildest shank).
+ * Ranks are stored in sentence case for screen readers and rendered uppercase via CSS.
+ * Each tier has two lines so consecutive misses at the same distance never repeat verbatim.
+ */
+export const MISS_GRILL_TIERS: readonly [
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+  MissGrillTier,
+] = [
+  {
+    tier: 1,
+    rank: 'Whisker close',
+    lines: [
+      'The flames practically leant out to catch that one.',
+      'One more breath of wind and the Goblet would have kept it.',
+    ],
+  },
+  {
+    tier: 2,
+    rank: 'So near',
+    lines: [
+      'Close enough to singe the corners, not close enough to count.',
+      'Tidy effort, though the Goblet only grades on entry.',
+    ],
+  },
+  {
+    tier: 3,
+    rank: 'Warming up',
+    lines: [
+      'You have the general neighbourhood, if not the actual cup.',
+      'Promising arc, slightly optimistic relationship with gravity.',
+    ],
+  },
+  {
+    tier: 4,
+    rank: 'Bit wayward',
+    lines: [
+      'Impeccable posture, undone entirely at the moment of release.',
+      'A bold choice, assuming the Goblet were somewhere else entirely.',
+    ],
+  },
+  {
+    tier: 5,
+    rank: 'Off the mark',
+    lines: [
+      'The Goblet is glowing patiently in the centre, for reference.',
+      'That throw showed plenty of confidence and very little geometry.',
+    ],
+  },
+  {
+    tier: 6,
+    rank: 'Concerning',
+    lines: [
+      'Two floating candles just exchanged a very judgemental look.',
+      'Even the portraits along the hall have quietly turned away.',
+    ],
+  },
+  {
+    tier: 7,
+    rank: 'Questionable',
+    lines: [
+      'A brave attempt to solve a straight line with abstract art.',
+      'The sorting committee would have several follow-up questions.',
+    ],
+  },
+  {
+    tier: 8,
+    rank: 'Unorthodox',
+    lines: [
+      'That paper has filed for independence from your original plan.',
+      'The flames did not even dignify that trajectory with a flicker.',
+    ],
+  },
+  {
+    tier: 9,
+    rank: 'Hall hazard',
+    lines: [
+      'Kindly avoid aiming for the owls; they unionised last term.',
+      'At this distance, we are legally obliged to issue a hard hat.',
+    ],
+  },
+  {
+    tier: 10,
+    rank: 'Total shank',
+    lines: [
+      'Rumour has it the paper is still looking for the Great Hall.',
+      'Not so much a throw as an unannounced act of littering.',
+    ],
+  },
+  {
+    tier: 11,
+    rank: 'Wrong parish',
+    lines: [
+      'That paper now requires a separate postcode and forwarding address.',
+      'The Goblet has formally declined to recognise that as an attempt.',
+    ],
+  },
+  {
+    tier: 12,
+    rank: 'Into Hogsmeade',
+    lines: [
+      'Congratulations: you have posted that paper to another county.',
+      'The Goblet has requested a restraining order of at least ten metres.',
+    ],
+  },
 ] as const;
+
+export const PRACTICE_HIT_STAMPS = ['Landed', 'Double', 'On fire', 'Chosen one'] as const;
+
+const practiceHitStamp = (streak: number): (typeof PRACTICE_HIT_STAMPS)[number] => {
+  if (streak >= 5) {
+    return PRACTICE_HIT_STAMPS[3];
+  }
+  if (streak >= 3) {
+    return PRACTICE_HIT_STAMPS[2];
+  }
+  if (streak === 2) {
+    return PRACTICE_HIT_STAMPS[1];
+  }
+  return PRACTICE_HIT_STAMPS[0];
+};
 
 export const PRACTICE = {
   parcelLabel: 'Practice folded paper',
@@ -141,13 +324,22 @@ export const PRACTICE = {
     'Dead centre. Still no job attached.',
     'The flame approves of the aim, if not the lack of a salary.',
   ] as const,
+  hitStamp: practiceHitStamp,
+  hitTag: (streak: number) => (streak >= 2 ? `${streak}× streak` : 'Direct hit'),
   counter: (hits: number, streak: number) =>
-    streak >= 2 ? `${hits} landed · ${streak} in a row` : `${hits} landed`,
+    streak >= 2 ? `${hits} landed · ${streak}× streak` : `${hits} landed`,
   hitAnnouncement: (line: string, hits: number, streak: number) =>
     streak >= 2
-      ? `${line} ${hits} landed, ${streak} in a row. Fresh paper ready.`
-      : `${line} ${hits} landed. Fresh paper ready.`,
-  missAnnouncement: (line: string) => `${line} Paper returned and ready to throw again.`,
+      ? `${practiceHitStamp(streak)}. ${line} ${hits} landed, ${streak} in a row. Fresh paper ready.`
+      : `${practiceHitStamp(streak)}. ${line} Total: ${hits}. Fresh paper ready.`,
+  missAnnouncement: (
+    rank: string,
+    directionTag: string,
+    distanceLabel: string,
+    tier: number,
+    line: string,
+  ) =>
+    `${spokenMissPhrase(rank, directionTag, distanceLabel, tier)} ${line} Paper returned and ready to throw again.`,
 } as const;
 
 export const BURNING = {

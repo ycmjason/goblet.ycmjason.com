@@ -1,11 +1,15 @@
 import {
   ARRANGEMENT_LABELS,
   type Arrangement,
+  MAX_COMPANY_CHARS,
   MAX_EMAIL_CHARS,
+  MAX_JOB_SPEC_URL_CHARS,
   MAX_PITCH_CHARS,
+  MAX_ROLE_CHARS,
+  MAX_SENDER_ROLE_CHARS,
 } from '@goblet/api';
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
-import { ERRORS, FORM, HALL, pitchMilestone, SUBMIT_ERRORS } from '../copy';
+import { ERRORS, FORM, HALL, pitchMilestone, SENDER_ROLE_OPTIONS, SUBMIT_ERRORS } from '../copy';
 import { useTurnstile } from '../hooks/useTurnstile';
 import { turnstile } from '../lib/turnstile';
 import { registerSlot } from '../lib/turnstileSlots';
@@ -15,12 +19,12 @@ import {
   type FieldName,
   fieldError,
   formatSalaryInput,
-  MAX_TECH_STACK_INPUT_CHARS,
   validateDraft,
 } from '../lib/validation';
 import { type EditableField, gobletStore, useGoblet } from '../store/gobletStore';
 import { Deckle } from './Deckle';
 import type { FoldOriginRect } from './FoldTransition';
+import { RoleCombobox } from './RoleCombobox';
 
 const ARRANGEMENTS: readonly Arrangement[] = ['remote', 'hybrid', 'onsite'];
 
@@ -34,10 +38,11 @@ const todayLabel = (): string =>
 const FIELD_FOR_KEY: Partial<Record<EditableField, FieldName>> = {
   email: 'email',
   company: 'company',
+  senderRole: 'senderRole',
   role: 'role',
   salaryRaw: 'salary',
   arrangement: 'arrangement',
-  techStack: 'techStack',
+  jobSpecUrl: 'jobSpecUrl',
   pitch: 'pitch',
 };
 
@@ -71,10 +76,11 @@ const Label = ({
 type Props = {
   readonly isDesktop: boolean;
   readonly onRequestFold: (rect: FoldOriginRect | undefined) => void;
+  readonly onRequestPractice: (rect: FoldOriginRect | undefined) => void;
 };
 
-/** Stage 1: the deckled cotton-rag application, eight fields in a strict order. */
-export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
+/** Stage 1: the deckled cotton-rag application, nine fields in a clear stationery order. */
+export const ApplicationSheet = ({ isDesktop, onRequestFold, onRequestPractice }: Props) => {
   const sheetWrapRef = useRef<HTMLDivElement>(null);
   const draft = useGoblet(state => state.draft);
   const submitError = useGoblet(state => state.submitError);
@@ -142,6 +148,13 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
     }
   };
 
+  const measureSheetRect = (): FoldOriginRect | undefined => {
+    const bounds = sheetWrapRef.current?.getBoundingClientRect();
+    return bounds === undefined
+      ? undefined
+      : { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
+  };
+
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (gobletStore.getState().stage !== 'form') {
@@ -165,12 +178,7 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
       return;
     }
     setNeedsHumanFirst(false);
-    const bounds = sheetWrapRef.current?.getBoundingClientRect();
-    onRequestFold(
-      bounds === undefined
-        ? undefined
-        : { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
-    );
+    onRequestFold(measureSheetRect());
   };
 
   const showSlot = turnstileStatus === 'interactive';
@@ -223,9 +231,13 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
               : 'paper-ctl text-[11px] tracking-[0.2em] text-ink-faded hover:text-ink'
           }
           onClick={() => {
-            if (gobletStore.getState().stage === 'form') {
-              gobletStore.getState().startPractice();
+            if (gobletStore.getState().stage !== 'form') {
+              return;
             }
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
+            onRequestPractice(measureSheetRect());
           }}
         >
           <span>{HALL.justThrow}</span>
@@ -270,24 +282,43 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
         <FieldError id={id('email-error')} error={errors.email} />
       </div>
 
-      <div>
-        <Label htmlFor={id('company')}>{FORM.company.label}</Label>
-        <div className="ink-line" data-invalid={errors.company !== undefined}>
-          <input
-            id={id('company')}
-            className="ink-input"
-            type="text"
-            autoComplete="organization"
-            required
-            maxLength={120}
-            placeholder={FORM.company.placeholder}
-            value={draft.company}
-            onChange={event => update('company', event.target.value)}
-            aria-invalid={errors.company !== undefined}
-            aria-describedby={describedBy(errors.company !== undefined && id('company-error'))}
-          />
+      <div className={isDesktop ? 'grid grid-cols-2 gap-x-5' : 'flex flex-col gap-[14px]'}>
+        <div className="min-w-0">
+          <Label htmlFor={id('company')}>{FORM.company.label}</Label>
+          <div className="ink-line" data-invalid={errors.company !== undefined}>
+            <input
+              id={id('company')}
+              className="ink-input"
+              type="text"
+              autoComplete="organization"
+              required
+              maxLength={MAX_COMPANY_CHARS}
+              placeholder={FORM.company.placeholder}
+              value={draft.company}
+              onChange={event => update('company', event.target.value)}
+              aria-invalid={errors.company !== undefined}
+              aria-describedby={describedBy(errors.company !== undefined && id('company-error'))}
+            />
+          </div>
+          <FieldError id={id('company-error')} error={errors.company} />
         </div>
-        <FieldError id={id('company-error')} error={errors.company} />
+
+        <div className="min-w-0">
+          <Label htmlFor={id('senderRole')}>{FORM.senderRole.label}</Label>
+          <RoleCombobox
+            id={id('senderRole')}
+            value={draft.senderRole}
+            options={SENDER_ROLE_OPTIONS}
+            maxLength={MAX_SENDER_ROLE_CHARS}
+            placeholder={FORM.senderRole.placeholder}
+            toggleLabel={FORM.senderRole.toggleLabel}
+            listLabel={FORM.senderRole.listLabel}
+            invalid={errors.senderRole !== undefined}
+            describedBy={describedBy(errors.senderRole !== undefined && id('senderRole-error'))}
+            onChange={next => update('senderRole', next)}
+          />
+          <FieldError id={id('senderRole-error')} error={errors.senderRole} />
+        </div>
       </div>
 
       <div>
@@ -299,7 +330,7 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
             type="text"
             autoComplete="off"
             required
-            maxLength={120}
+            maxLength={MAX_ROLE_CHARS}
             placeholder={FORM.role.placeholder}
             value={draft.role}
             onChange={event => update('role', event.target.value)}
@@ -383,31 +414,36 @@ export const ApplicationSheet = ({ isDesktop, onRequestFold }: Props) => {
 
       <div>
         <Label
-          htmlFor={id('techStack')}
+          htmlFor={id('jobSpecUrl')}
           aside={
             <span className="field-optional" aria-hidden="true">
-              {FORM.techStack.optional}
+              {FORM.jobSpecUrl.optional}
             </span>
           }
         >
-          {FORM.techStack.label}
+          {FORM.jobSpecUrl.label}
         </Label>
-        <div className="ink-line" data-invalid={errors.techStack !== undefined}>
+        <div className="ink-line" data-invalid={errors.jobSpecUrl !== undefined}>
           <input
-            id={id('techStack')}
+            id={id('jobSpecUrl')}
             className="ink-input"
-            type="text"
-            autoComplete="off"
-            maxLength={MAX_TECH_STACK_INPUT_CHARS}
-            placeholder={FORM.techStack.placeholder}
-            aria-label={FORM.techStack.ariaLabel}
-            value={draft.techStack}
-            onChange={event => update('techStack', event.target.value)}
-            aria-invalid={errors.techStack !== undefined}
-            aria-describedby={describedBy(errors.techStack !== undefined && id('techStack-error'))}
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            spellCheck={false}
+            autoCapitalize="none"
+            maxLength={MAX_JOB_SPEC_URL_CHARS}
+            placeholder={FORM.jobSpecUrl.placeholder}
+            aria-label={FORM.jobSpecUrl.ariaLabel}
+            value={draft.jobSpecUrl}
+            onChange={event => update('jobSpecUrl', event.target.value)}
+            aria-invalid={errors.jobSpecUrl !== undefined}
+            aria-describedby={describedBy(
+              errors.jobSpecUrl !== undefined && id('jobSpecUrl-error'),
+            )}
           />
         </div>
-        <FieldError id={id('techStack-error')} error={errors.techStack} />
+        <FieldError id={id('jobSpecUrl-error')} error={errors.jobSpecUrl} />
       </div>
 
       <div>

@@ -5,7 +5,7 @@
  * Every throw is evaluated honestly against one fixed, fair rim geometry — there is no mercy lock
  * and no progressive rim widening across retries.
  */
-import { MISS_LINES } from '../copy';
+import { DIRECTIONAL_TAGS, MISS_GRILL_TIERS } from '../copy';
 
 export type Vec2 = { readonly x: number; readonly y: number };
 export type Vec3 = { readonly x: number; readonly y: number; readonly z: number };
@@ -49,6 +49,12 @@ export type ThrowTrajectory3D = {
   readonly afterSpin: Vec3;
   /** Normalised power value used for launch (`1.0` = dead centre sweet spot). */
   readonly power: number;
+  /**
+   * Honest distance outside the Goblet mouth in world units (`0` on hit).
+   * Measured radially on the descending `y = WORLD_RIM_Y` crossing, or as a scaled minimum
+   * 3D distance to the rim disc when a weak arc never reached rim height.
+   */
+  readonly missDistance: number;
 };
 
 export type TrajectorySample = {
@@ -280,6 +286,23 @@ const findFrontBodyImpact = (
   return undefined;
 };
 
+const SUB_RIM_DISTANCE_SCALE = 1.32;
+
+const minDistToRimDisc = (seg: BallisticSegment): number => {
+  const steps = 48;
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = seg.tStart + ((seg.tEnd - seg.tStart) * i) / steps;
+    const pos = evalSegmentPos(seg, t);
+    const radialExcess = Math.max(0, Math.hypot(pos.x, pos.z) - RIM_ACCEPT_RADIUS);
+    const dist = Math.hypot(radialExcess, pos.y - WORLD_RIM_Y);
+    if (dist < best) {
+      best = dist;
+    }
+  }
+  return Math.max(0.01, best * SUB_RIM_DISTANCE_SCALE);
+};
+
 const classifyMiss3D = (crossing: Vec3 | undefined, peakOrFloor: Vec3): ThrowKind => {
   const probe = crossing ?? peakOrFloor;
   if (Math.abs(probe.x) > Math.abs(probe.z) * 0.9 && Math.abs(probe.x) > RIM_ACCEPT_RADIUS * 0.72) {
@@ -332,8 +355,11 @@ export const simulateThrow3D = (start: Vec3, v0: Vec3, power = 1): ThrowTrajecto
         spin,
         afterSpin: { x: -4.5, y: 1.8, z: 1.2 },
         power,
+        missDistance: 0,
       };
     }
+
+    const crossingMissDistance = Math.max(0.01, rimDist - RIM_ACCEPT_RADIUS);
 
     // 2. Near miss grazing the carved rim lip — realistic outward ricochet bounce!
     if (rimDist <= RIM_GRAZE_RADIUS) {
@@ -357,6 +383,7 @@ export const simulateThrow3D = (start: Vec3, v0: Vec3, power = 1): ThrowTrajecto
         spin,
         afterSpin: { x: 11.5, y: nx * 8.2, z: -nz * 6.4 },
         power,
+        missDistance: crossingMissDistance,
       };
     }
 
@@ -382,6 +409,7 @@ export const simulateThrow3D = (start: Vec3, v0: Vec3, power = 1): ThrowTrajecto
         spin,
         afterSpin: { x: 9.2, y: 5.5, z: -4.8 },
         power,
+        missDistance: crossingMissDistance,
       };
     }
 
@@ -398,8 +426,11 @@ export const simulateThrow3D = (start: Vec3, v0: Vec3, power = 1): ThrowTrajecto
       spin,
       afterSpin: spin,
       power,
+      missDistance: crossingMissDistance,
     };
   }
+
+  const subRimMissDistance = minDistToRimDisc(fullFlight);
 
   // Never rose to rim height — weak short throw. Still check front cup/pedestal deflection.
   const frontHit = findFrontBodyImpact(fullFlight, Math.min(rawFloorT, MAX_MISS_DURATION_S));
@@ -422,6 +453,7 @@ export const simulateThrow3D = (start: Vec3, v0: Vec3, power = 1): ThrowTrajecto
       spin,
       afterSpin: { x: 8.4, y: 4.1, z: -3.2 },
       power,
+      missDistance: subRimMissDistance,
     };
   }
 
@@ -438,6 +470,7 @@ export const simulateThrow3D = (start: Vec3, v0: Vec3, power = 1): ThrowTrajecto
     spin,
     afterSpin: spin,
     power,
+    missDistance: subRimMissDistance,
   };
 };
 
@@ -493,51 +526,102 @@ export const sampleTrajectory = (trajectory: ThrowTrajectory3D, t: number): Traj
   };
 };
 
-export type MissLine = { readonly index: number; readonly line: string };
+/**
+ * Eleven upper distance bounds (world units) splitting reachable misses into 12 grill tiers.
+ * Values above the final bound (`11.8`) map to Tier 12 (`INTO HOGSMEADE`).
+ */
+export const MISS_TIER_MAX_DIST = [
+  0.25, 0.6, 1.15, 1.85, 2.65, 3.6, 4.7, 5.95, 7.4, 9.2, 11.8,
+] as const;
 
-const SHORT_LINE = 0;
-const OVER_LINE = 1;
-const WIDE_LINE = 2;
-const RIM_LINE = 3;
-const GENERAL_LINES = [4, 5] as const;
+/** Visual world-unit-to-metre scale for the HUD miss distance badge (`0.1m` graze -> `6.0m` shank). */
+export const WORLD_TO_METRES = 0.35;
 
-const preferredLine = (outcome: ThrowTrajectory3D | undefined): number | undefined => {
-  if (outcome === undefined || outcome.kind === 'hit') {
-    return undefined;
+export type MissSeverity = 'close' | 'mid' | 'harsh' | 'brutal';
+
+export type MissFeedback = {
+  readonly key: string;
+  readonly tier: number;
+  readonly severity: MissSeverity;
+  readonly rank: string;
+  readonly directionTag: string;
+  readonly distanceLabel: string;
+  readonly line: string;
+};
+
+/** Maps a world-unit miss distance to its 1-based grill tier (`1..12`). */
+export const tierForMissDistance = (distance: number): number => {
+  if (!Number.isFinite(distance) || distance <= 0) {
+    return 1;
   }
+  for (let i = 0; i < MISS_TIER_MAX_DIST.length; i += 1) {
+    const bound = MISS_TIER_MAX_DIST[i];
+    if (bound !== undefined && distance <= bound) {
+      return i + 1;
+    }
+  }
+  return MISS_GRILL_TIERS.length;
+};
+
+export const severityForTier = (tier: number): MissSeverity => {
+  if (tier <= 3) {
+    return 'close';
+  }
+  if (tier <= 6) {
+    return 'mid';
+  }
+  if (tier <= 9) {
+    return 'harsh';
+  }
+  return 'brutal';
+};
+
+export const formatMissMetres = (distance: number): string => {
+  const safe = Number.isFinite(distance) && distance > 0 ? distance : 0;
+  const rounded = Math.max(0.1, Math.round(safe * WORLD_TO_METRES * 10) / 10);
+  return `${rounded.toFixed(1)}m`;
+};
+
+const directionTagForOutcome = (outcome: ThrowTrajectory3D): string => {
   if (outcome.grazed) {
-    return RIM_LINE;
+    return DIRECTIONAL_TAGS.grazed;
   }
   switch (outcome.kind) {
     case 'miss-short':
-      return SHORT_LINE;
+      return DIRECTIONAL_TAGS['miss-short'];
     case 'miss-far':
-      return OVER_LINE;
+      return DIRECTIONAL_TAGS['miss-far'];
     case 'miss-left':
+      return DIRECTIONAL_TAGS['miss-left'];
     case 'miss-right':
-      return WIDE_LINE;
+      return DIRECTIONAL_TAGS['miss-right'];
+    case 'hit':
+      return DIRECTIONAL_TAGS['miss-short'];
   }
 };
 
 /**
- * Picks one of the six dry miss lines: matched to the trajectory where known, and never the same
- * line twice in a row.
+ * Picks the distance-calibrated grill tier, telemetry tag, and roast line for a missed throw,
+ * alternating variants so two consecutive misses at the same tier never repeat verbatim.
  */
-export const pickMissLine = (
+export const pickMissFeedback = (
   missCount: number,
-  previousIndex: number | undefined,
-  outcome?: ThrowTrajectory3D,
-): MissLine => {
-  const general = GENERAL_LINES[Math.abs(missCount) % GENERAL_LINES.length] ?? GENERAL_LINES[0];
-  const candidates = [
-    preferredLine(outcome),
-    general,
-    ...GENERAL_LINES,
-    ...MISS_LINES.map((_, index) => index),
-  ];
-  const index =
-    candidates.find(
-      (candidate): candidate is number => candidate !== undefined && candidate !== previousIndex,
-    ) ?? 0;
-  return { index, line: MISS_LINES[index] ?? MISS_LINES[0] };
+  previousKey: string | undefined,
+  outcome: ThrowTrajectory3D,
+): MissFeedback => {
+  const tier = tierForMissDistance(outcome.missDistance);
+  const tierCopy = MISS_GRILL_TIERS[tier - 1] ?? MISS_GRILL_TIERS[0];
+  const preferred = Math.abs(missCount) % tierCopy.lines.length;
+  const variant =
+    `${tier}-${preferred}` === previousKey ? (preferred + 1) % tierCopy.lines.length : preferred;
+  const line = tierCopy.lines[variant] ?? tierCopy.lines[0];
+  return {
+    key: `${tier}-${variant}`,
+    tier,
+    severity: severityForTier(tier),
+    rank: tierCopy.rank,
+    directionTag: directionTagForOutcome(outcome),
+    distanceLabel: formatMissMetres(outcome.missDistance),
+    line,
+  };
 };

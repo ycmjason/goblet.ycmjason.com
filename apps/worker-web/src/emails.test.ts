@@ -15,7 +15,8 @@ import { type ApplicationRecord, DECISION_TOKEN_TTL_MS } from './model';
 import { T0, TEST_BOOKING_URL, TEST_MIN_SALARY, TEST_PHONE } from './test-harness';
 
 const COMPANY = 'Gringotts Wizarding Bank';
-const TECH = 'Elixir and Phoenix';
+const SENDER_ROLE = 'Head of Vault Recruitment';
+const JOB_SPEC_URL = 'https://gringotts.example/careers/staff-engineer';
 const PITCH = 'Vault-cart telemetry rewrite. See https://gringotts.example/brief for details.';
 const SALARY = 187_654;
 
@@ -26,11 +27,12 @@ const base: ApplicationRecord = {
   createdAtMs: T0,
   applicantEmail: 'griphook@gringotts.example',
   company: COMPANY,
+  senderRole: SENDER_ROLE,
   role: 'Staff Engineer',
   roleSafeApplicant: 'Staff Engineer',
   salaryGbp: SALARY,
   arrangement: 'remote',
-  techStack: TECH,
+  jobSpecUrl: JOB_SPEC_URL,
   pitch: PITCH,
   isRealJob: true,
   outcome: 'pending_review',
@@ -143,15 +145,19 @@ describe('all 11 email variants', () => {
     expect(all['5']!.subject).toBe('🦉 Your application to Jason Yu - selected');
   });
 
-  it.each(applicantVariants)('#%s never echoes company, tech stack, pitch, or salary', key => {
-    const content = body(all[key]!);
-    expect(content).not.toContain(COMPANY);
-    expect(content).not.toContain(TECH);
-    expect(content).not.toContain('Vault-cart');
-    expect(content).not.toContain('187,654');
-    expect(content).not.toContain('50,000');
-    expect(content).not.toContain('£');
-  });
+  it.each(applicantVariants)(
+    '#%s never echoes company, sender role, job spec link, pitch, or salary',
+    key => {
+      const content = body(all[key]!);
+      expect(content).not.toContain(COMPANY);
+      expect(content).not.toContain(SENDER_ROLE);
+      expect(content).not.toContain(JOB_SPEC_URL);
+      expect(content).not.toContain('Vault-cart');
+      expect(content).not.toContain('187,654');
+      expect(content).not.toContain('50,000');
+      expect(content).not.toContain('£');
+    },
+  );
 
   it('puts contact email, phone, booking link, and Reply-To ONLY in #5', () => {
     for (const [key, email] of Object.entries(all)) {
@@ -307,7 +313,8 @@ describe('owner emails (#4a–c)', () => {
       role: '<script>alert("x")</script>',
       roleSafeApplicant: null,
       company: `O'Brien & <Sons>`,
-      techStack: '',
+      senderRole: '<b>CEO</b>',
+      jobSpecUrl: '',
       pitch: '<img src=x onerror=alert(1)>',
       applicantEmail: 'a"b@example.com',
     });
@@ -317,9 +324,30 @@ describe('owner emails (#4a–c)', () => {
     });
     expect(email.html).not.toContain('<script>');
     expect(email.html).not.toContain('<img');
+    expect(email.html).not.toContain('<b>CEO</b>');
+    expect(email.html).toContain('&lt;b&gt;CEO&lt;/b&gt;');
     expect(email.html).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
     expect(email.html).toContain('O&#39;Brien &amp; &lt;Sons&gt;');
     expect(email.html).toContain('Not provided');
+
+    const badUrl = renderOwnerEmail(variant({ jobSpecUrl: 'javascript:alert(1)' }), {
+      ownerEmail: 'me@ycmjason.com',
+      decisionLinks: links,
+    });
+    expect(badUrl.html).not.toContain('href="javascript:');
+
+    const slashlessUrl = renderOwnerEmail(variant({ jobSpecUrl: 'https:a.b/c' }), {
+      ownerEmail: 'me@ycmjason.com',
+      decisionLinks: links,
+    });
+    expect(slashlessUrl.html).not.toContain('href="https:a.b/c"');
+
+    const idnUrl = renderOwnerEmail(variant({ jobSpecUrl: 'https://аpple.com/job' }), {
+      ownerEmail: 'me@ycmjason.com',
+      decisionLinks: links,
+    });
+    expect(idnUrl.html).toContain('href="https://xn--pple-43d.com/job"');
+    expect(idnUrl.html).toContain('>https://xn--pple-43d.com/job</a>');
     expect(email.html).toContain(
       'Role text was omitted from the applicant email (flagged pattern).',
     );
